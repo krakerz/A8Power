@@ -85,9 +85,17 @@ const tabIcons = {
 // library view; 95% plus bottom padding scrolls clear of Steam's footer in both.
 const PANEL_HEIGHT = "95%";
 
+// Kept outside React state: Steam unmounts the panel while a modal is open, and a fresh mount
+// would otherwise fall back to the first tab.
+let activeTab = "power";
+
 function Content() {
   const { state, error, run } = useClawState();
-  const [tab, setTab] = useState("power");
+  const [tab, setTabState] = useState(activeTab);
+  const setTab = (id: string) => {
+    activeTab = id;
+    setTabState(id);
+  };
   const [contentFocused, setContentFocused] = useState(false);
 
   if (!state) {

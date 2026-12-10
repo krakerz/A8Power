@@ -33,18 +33,23 @@ def _numbered(path: str | None, pattern: re.Pattern) -> list[str]:
     return [f"{path}/{f}" for f in sysio.listdir(path) if pattern.match(f)] if path else []
 
 
+def power(chips: dict[str, str] | None = None) -> float | None:
+    """Package power in W (the amdgpu hwmon reading the Info tab shows)."""
+    gpu = (chips if chips is not None else _chips()).get("amdgpu")
+    for attr in ("power1_input", "power1_average"):
+        value = _scaled(f"{gpu}/{attr}" if gpu else None, 1e6)
+        if value is not None:
+            return value
+    return None
+
+
 def get_info() -> dict:
     chips = _chips()
     cpu, gpu = chips.get("k10temp"), chips.get("amdgpu")
-    power = None
-    for attr in ("power1_input", "power1_average"):
-        power = _scaled(f"{gpu}/{attr}" if gpu else None, 1e6)
-        if power is not None:
-            break
     return {
         "cpu_temp": _scaled(f"{cpu}/temp1_input" if cpu else None, 1000),
         "gpu_temp": _scaled(f"{gpu}/temp1_input" if gpu else None, 1000),
-        "gpu_power": power,
+        "gpu_power": power(chips),
         "gpu_clock_mhz": _scaled(f"{gpu}/freq1_input" if gpu else None, 1e6, None),
         "fans": [v for v in (sysio.read_int(p) for p in _numbered(chips.get("msi_wmi_platform"), _FAN)) if v is not None],
         "nvme_temp": _scaled(f"{chips['nvme']}/temp1_input" if "nvme" in chips else None, 1000),

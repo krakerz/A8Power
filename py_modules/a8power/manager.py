@@ -261,6 +261,24 @@ class Controller:
     def _rgb_locked_by(self) -> str | None:
         return interlock.rgb_owner(self.decky_home)
 
+    def _rgb_mode(self) -> str:
+        mode = self.s.get("rgb_mode")
+        return mode if mode in rgb.MODES else "static"
+
+    def _rgb_points(self, mode: str) -> list:
+        return (self.s.get("rgb_points") or {}).get(mode) or rgb.DEFAULT_POINTS[mode]
+
+    @staticmethod
+    def _rgb_live() -> dict:
+        return {"battery": battery.capacity(), "power": info.power()}
+
+    def _rgb_auto_color(self, mode: str, live: dict | None = None) -> list[int] | None:
+        """Colour for the tracked value of a battery/power mode; None while the value can't be read."""
+        value = (live or self._rgb_live())[mode]
+        if value is None:
+            return None
+        return rgb.color_for(self._rgb_points(mode), value, bool(self.s.get("rgb_blend")))
+
     def _apply_rgb(self) -> str | None:
         if not self.s.get("rgb_control"):
             return None
@@ -271,13 +289,39 @@ class Controller:
         if owner:
             self.log.info("RGB locked: %s is managing the lights", owner)
             return None
+        current = rgb.read(path)
+        mode = self._rgb_mode()
+        if mode != "static":
+            want = dict(want)
+            color = self._rgb_auto_color(mode)
+            if color is None:
+                want.pop("color", None)
+            else:
+                old = current.get("color")
+                if self.s.get("rgb_blend") and old and max(abs(a - b) for a, b in zip(color, old)) < rgb.BLEND_STEP:
+                    color = old  # too small a step to be worth a write
+                want["color"] = color
+            if want.get("effect") not in rgb.COLOR_EFFECTS:
+                want["effect"] = "monocolor"  # the saved effect comes back in static mode
         try:
-            done = rgb.write(path, want, rgb.read(path))
+            done = rgb.write(path, want, current)
         except OSError as exc:
             return f"Could not set the lights: {exc}"
-        if done:
+        if done and mode == "static":  # auto modes change colour every few seconds
             self.log.info("lights updated: %s", ", ".join(done))
         return None
+
+    def tick_lights(self) -> None:
+        """Called every ~2 s: keeps a battery/power light mode current (does nothing in static mode)."""
+        if self._rgb_mode() == "static":
+            return
+        with self.lock:
+            try:
+                err = self._apply_rgb()
+                if err:
+                    self.log.warning("lights update: %s", err)
+            except Exception:
+                self.log.exception("light tick failed")
 
     def _apply_ryzenadj(self, watts: int) -> str | None:
         path = self._binary()
@@ -437,6 +481,8 @@ class Controller:
     def _rgb_state(self) -> dict:
         path = rgb.device()
         lim = rgb.limits(path) if path else None
+        mode = self._rgb_mode()
+        live = self._rgb_live()
         return {
             "available": path is not None,
             "control": self.s.get("rgb_control"),
@@ -447,6 +493,12 @@ class Controller:
             "max_brightness": lim["max_brightness"] if lim else None,
             "max_color": lim["max_color"] if lim else None,
             "speed_range": lim["speed_range"] if lim else None,
+            "mode": mode,
+            "points": {m: self._rgb_points(m) for m in rgb.POINT_MAX},
+            "blend": bool(self.s.get("rgb_blend")),
+            "power_max": rgb.POINT_MAX["power"],
+            "live": live,
+            "computed": self._rgb_auto_color(mode, live) if mode != "static" else None,
         }
 
     def _state(self) -> dict:
@@ -602,6 +654,32 @@ class Controller:
         if isinstance(clean, str):
             return clean
         self.s.set(rgb={**(self.s.get("rgb") or {}), **clean})
+        return self._apply_rgb()
+
+    @_guard
+    def set_rgb_mode(self, mode: str):
+        """static | battery | power; battery and power colour the lights from rgb_points."""
+        if mode not in rgb.MODES:
+            return f"Unknown light mode {mode}"
+        self.s.set(rgb_mode=mode)
+        return self._apply_rgb()
+
+    @_guard
+    def set_rgb_points(self, mode: str, points: list):
+        """Replaces the colour points [{at, color: [r, g, b]}] of the battery or power mode."""
+        path = rgb.device()
+        max_color = rgb.limits(path)["max_color"] if path else 100
+        clean = rgb.validate_points(mode, points, max_color)
+        if isinstance(clean, str):
+            return clean
+        self.s.set(rgb_points={**{m: self._rgb_points(m) for m in rgb.POINT_MAX}, mode: clean})
+        return self._apply_rgb()
+
+    @_guard
+    def set_rgb_blend(self, on: bool):
+        if not isinstance(on, bool):
+            return "Blend must be true or false"
+        self.s.set(rgb_blend=on)
         return self._apply_rgb()
 
     @_guard

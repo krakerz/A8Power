@@ -3,6 +3,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from .rgb import DEFAULT_POINTS
+
 def new_profile() -> dict:
     return {
         "mode": None,  # None = never chosen: the plugin applies nothing
@@ -33,6 +35,9 @@ DEFAULTS = {
     "buttons_original": {"m1": None, "m2": None},  # mapping before A8Power's first change, for Restore
     "rgb_control": False,  # off: A8Power never touches the LEDs
     "rgb": None,  # {enabled, effect, brightness, color, speed}, seeded from the hardware when control is first enabled
+    "rgb_mode": "static",  # static | battery | power: the last two take the colour from rgb_points
+    "rgb_points": DEFAULT_POINTS,  # {"battery": [{at, color}], "power": [...]}, sorted by at
+    "rgb_blend": False,  # interpolate between points instead of stepping
 }
 
 

@@ -8,8 +8,16 @@ export function notify(body: string, ok = true) {
   toaster.toast({ title: "A8Power", body, critical: !ok });
 }
 
+// Survives the panel being unmounted (Steam closes the QAM while a modal is open), so the tabs
+// don't flash back to "Loading..." and lose their place on remount.
+let lastState: ClawState | null = null;
+
 export function useClawState() {
-  const [state, setState] = useState<ClawState | null>(null);
+  const [state, setStateRaw] = useState<ClawState | null>(lastState);
+  const setState = useCallback((next: ClawState) => {
+    lastState = next;
+    setStateRaw(next);
+  }, []);
   const [error, setError] = useState<string | null>(null);
   const visible = useQuickAccessVisible();
   const busy = useRef(false);
@@ -23,7 +31,7 @@ export function useClawState() {
     } else {
       setError(res.error);
     }
-  }, []);
+  }, [setState]);
 
   useEffect(() => {
     if (!visible) return;
@@ -50,7 +58,7 @@ export function useClawState() {
     } finally {
       busy.current = false;
     }
-  }, []);
+  }, [setState]);
 
   return { state, error, refresh, run };
 }

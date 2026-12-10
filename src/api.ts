@@ -80,6 +80,13 @@ export interface RgbValues {
   speed: number | null;
 }
 
+export type RgbMode = "static" | "battery" | "power";
+
+export interface RgbPoint {
+  at: number; // battery %, or watts: the colour applies from this value up
+  color: [number, number, number];
+}
+
 export interface RgbState {
   available: boolean;
   control: boolean;
@@ -90,6 +97,12 @@ export interface RgbState {
   max_brightness: number | null;
   max_color: number | null;
   speed_range: [number, number] | null;
+  mode: RgbMode;
+  points: { battery: RgbPoint[]; power: RgbPoint[] }; // sorted by `at`, 1 to 8 each
+  blend: boolean; // interpolate between points instead of stepping
+  power_max: number; // highest `at` allowed in power mode (W); battery goes to 100
+  live: { battery: number | null; power: number | null }; // the values being tracked
+  computed: [number, number, number] | null; // colour for `live` in the current mode; null in static mode
 }
 
 export interface Info {
@@ -148,6 +161,9 @@ export const setCpuGpu = callable<[key: "cpu_boost" | "smt" | "gpu", value: bool
 export const setRumble = callable<[left: number | null, right: number | null], Reply>("set_rumble");
 export const setButton = callable<[button: ButtonName, value: string | null], Reply>("set_button");
 export const setRgb = callable<[values: Partial<RgbValues>], Reply>("set_rgb");
+export const setRgbMode = callable<[mode: RgbMode], Reply>("set_rgb_mode");
+export const setRgbPoints = callable<[mode: "battery" | "power", points: RgbPoint[]], Reply>("set_rgb_points");
+export const setRgbBlend = callable<[on: boolean], Reply>("set_rgb_blend");
 export const getInfo = callable<[], ({ ok: true } & Info) | { ok: false; error: string }>("get_info");
 export const setActiveGame = callable<
   [appid: string | null, name?: string | null],

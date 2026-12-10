@@ -1,0 +1,83 @@
+name: CI build
+# Called by pr-check.yml (every PR push) and build.yml (fallback build and cache
+# warm-up on main): one definition, so a PR builds exactly what a release ships.
+on:
+  workflow_call:
+    inputs:
+      save-cache:
+        description: Save the pnpm store cache (main only; PRs never save)
+        type: boolean
+        default: false
+      upload:
+        description: Upload the zip as build-linux-<tree>
+        type: boolean
+        default: true
+      skip-if-cached:
+        description: Probe the cache key first and skip everything on a hit (cache warm-up)
+        type: boolean
+        default: false
+
+jobs:
+  probe:
+    if: inputs.skip-if-cached
+    runs-on: ubuntu-24.04 # pinned 2026-12
+    outputs:
+      cache-hit: ${{ steps.cache.outputs.cache-hit }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          lookup-only: true
+
+  linux:
+    needs: probe
+    # runs when probe is skipped (normal builds) or missed
+    if: ${{ !cancelled() && needs.probe.outputs.cache-hit != 'true' }}
+    runs-on: ubuntu-24.04 # pinned 2026-12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pnpm config set store-dir ~/.local/share/pnpm/store
+      # Explicit restore/save instead of setup-node's cache: the built-in one
+      # always saves, this keeps PRs read-only.
+      - id: store
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm install --frozen-lockfile
+      - if: inputs.save-cache && steps.store.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.local/share/pnpm/store
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+      - run: pnpm exec tsc --noEmit
+      - run: pip install pytest
+      - run: python -m pytest -q
+
+      - name: Build the Decky zip
+        id: bundle
+        if: inputs.upload
+        run: |
+          zip_path=$(scripts/package.sh | tail -n1)
+          test -f "$zip_path"
+          echo "file=$zip_path" >> "$GITHUB_OUTPUT"
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+
+      - if: inputs.upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-linux-${{ steps.bundle.outputs.tree }}
+          path: ${{ steps.bundle.outputs.file }}
+          retention-days: 7
+          if-no-files-found: error

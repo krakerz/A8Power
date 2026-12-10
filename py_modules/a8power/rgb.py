@@ -6,6 +6,26 @@ LEDS = "/sys/class/leds"
 MATCH = "joystick_rings"
 EFFECT_FALLBACK = ["monocolor", "breathe", "chroma", "rainbow", "frostfire"]
 
+MODES = ("static", "battery", "power")  # static: the saved colour; the others: colour follows a live value
+COLOR_EFFECTS = ("monocolor", "breathe")  # the effects that show the chosen colour
+POINT_MAX = {"battery": 100, "power": 60}  # battery in %, power in W
+MAX_POINTS = 8
+BLEND_STEP = 2  # blended colours are rewritten only when a channel moved this much
+DEFAULT_POINTS = {
+    "battery": [
+        {"at": 0, "color": [100, 0, 0]},
+        {"at": 15, "color": [100, 40, 0]},
+        {"at": 30, "color": [100, 100, 0]},
+        {"at": 60, "color": [0, 100, 0]},
+    ],
+    "power": [
+        {"at": 0, "color": [0, 100, 0]},
+        {"at": 12, "color": [100, 100, 0]},
+        {"at": 18, "color": [100, 40, 0]},
+        {"at": 25, "color": [100, 0, 0]},
+    ],
+}
+
 
 def device() -> str | None:
     for name in sysio.listdir(LEDS):
@@ -115,3 +135,48 @@ def validate(partial, lim: dict) -> dict | str:
         else:
             return f"Unknown light setting {key}"
     return out
+
+
+def validate_points(mode, points, max_color: int) -> list | str:
+    """Points cleaned and sorted by `at`, or an error string."""
+    if mode not in POINT_MAX:
+        return f"Unknown light mode {mode}"
+    if not isinstance(points, (list, tuple)) or not 1 <= len(points) <= MAX_POINTS:
+        return f"Give between 1 and {MAX_POINTS} colour points"
+    out = []
+    for point in points:
+        if not isinstance(point, dict) or "at" not in point or "color" not in point:
+            return "Each colour point needs a value and a colour"
+        at = _int(point["at"], 0, POINT_MAX[mode], "Point value")
+        if isinstance(at, str):
+            return at
+        color = point["color"]
+        if not isinstance(color, (list, tuple)) or len(color) != 3:
+            return "Colour must be three values (red, green, blue)"
+        vals = [_int(v, 0, max_color, "Colour") for v in color]
+        errs = [v for v in vals if isinstance(v, str)]
+        if errs:
+            return errs[0]
+        out.append({"at": at, "color": vals})
+    if len({p["at"] for p in out}) != len(out):
+        return "Colour points must have different values"
+    return sorted(out, key=lambda p: p["at"])
+
+
+def color_for(points: list, value: float, blend: bool) -> list[int] | None:
+    """Colour of the point with the largest `at` <= value (the lowest point below all of them);
+    with blend, each channel is interpolated between the two surrounding points."""
+    pts = sorted(points or [], key=lambda p: p["at"])
+    if not pts:
+        return None
+    if value <= pts[0]["at"]:
+        return list(pts[0]["color"])
+    if value >= pts[-1]["at"]:
+        return list(pts[-1]["color"])
+    for lo, hi in zip(pts, pts[1:]):
+        if lo["at"] <= value < hi["at"]:
+            if not blend:
+                return list(lo["color"])
+            t = (value - lo["at"]) / (hi["at"] - lo["at"])
+            return [round(a + (b - a) * t) for a, b in zip(lo["color"], hi["color"])]
+    return None
