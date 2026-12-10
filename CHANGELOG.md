@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-10
+
+### Added
+- Experimental VRR from 30 Hz on GRUB, Limine, rEFInd and Fedora Atomic (Bazzite), and the VRR undo script covers them too.
+
+### Changed
+- Information tab lists the CPU and GPU clocks first, then CPU power above package power.
+- Back buttons show which key is the factory one, with a hint that changing it can break back buttons in Steam Input.
+
+### Fixed
+- CPU energy preference shows its full value and description instead of cutting them off.
+- Light mode names and Information tab values no longer get cut off or split across lines.
+
 ## [0.3.0] — 2026-12-10
 
 ### Added

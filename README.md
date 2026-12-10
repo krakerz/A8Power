@@ -2,25 +2,29 @@
 
 A Decky Loader plugin for power and battery on the AMD MSI Claw A8: TDP, power profile, battery charge limit and battery health, from Steam's Quick Access Menu.
 
+| Power | Battery | Controller | Information | Advanced |
+|:---:|:---:|:---:|:---:|:---:|
+| ![Power tab](docs/tab-power.png) | ![Battery tab](docs/tab-battery.png) | ![Controller tab](docs/tab-controller.png) | ![Information tab](docs/tab-info.png) | ![Advanced tab](docs/tab-advanced.png) |
+
 ## Description
 
 On the AMD Claw A8, A8Power sets TDP through the MSI firmware power limits (they apply while the `performance` power profile is active), switches the power-profiles-daemon profile and manages the battery charge limit, all from one panel. An upstream `ryzenadj` can optionally be downloaded as an alternative TDP backend.
 
 TDP, CPU and GPU control stay locked while another TDP tool (SimpleDeckyTDP, PowerTools, ClawDeck, hhd, PowerStation) is active, so two tools never fight over the same limits.
 
-**Status:** early release (0.2.0), written for the MSI Claw A8 and not yet tested on other devices.
+**Status:** early release (0.4.0), written for the MSI Claw A8 and not yet tested on other devices.
 
 ## Features
 
 - Four power modes: Eco and Balanced use the power profile only, Performance writes the MSI stock limits (28/40/48 W), Custom sets TDP from 7 to 35 W with optional separate slow and fast limits
 - CPU boost and SMT toggles, and a GPU clock range (min and max, or Auto); they are part of the profile and locked like TDP while another tool is active
 - CPU energy preference override per power mode (needs the amd-pstate driver in active mode); the daemon's value is handed back on Auto or when the plugin stops
-- Controller rumble strength per profile, and remapping of the M1 and M2 back buttons (with a restore option)
+- Controller rumble strength per profile, and remapping of the M1 and M2 back buttons (with a restore option; keep the factory keys if you map the back buttons in Steam Input, since InputPlumber relies on them)
 - Joystick RGB lights (colour, effect, brightness, speed), off by default and never touched unless you turn it on; left alone while HueSync is active
 - Light modes that colour the rings by battery level or power draw, with editable colour points
 - Fan profiles (Default, Quiet, Cool); the factory curve is restored when you pick Default or the plugin stops
-- Optional VRR from 30 Hz instead of 48 Hz for the A8's own screen (systemd-boot only): takes effect after a restart, and the next boot is a one-time test that falls back to the normal entry if it fails; `bin/vrr-undo.sh` removes it by hand
-- Information tab: CPU, GPU, SSD and Wi-Fi temperatures, fan speeds, GPU power and clock
+- Optional VRR from 30 Hz instead of 48 Hz for the A8's own screen (systemd-boot; GRUB, Fedora Atomic/Bazzite, Limine and rEFInd are experimental and untested; not SteamOS): takes effect after a restart; on systemd-boot the next boot is a one-time test that falls back to the normal entry if it fails; `bin/vrr-undo.sh` removes it by hand
+- Information tab: CPU, GPU, SSD and Wi-Fi temperatures, CPU and GPU clocks, CPU and package power, fan speeds
 - Optional separate profile for when the charger is plugged in, switched automatically on plug and unplug (also per game)
 - Per-game profiles with a default profile, applied when a game starts and restored when it exits
 - Re-applies your settings after boot, resume and AC plug changes; follows power profile changes made elsewhere
@@ -74,9 +78,23 @@ Open the Quick Access Menu and pick A8Power. Choose a power mode; with Custom, s
 
 ## FAQ
 
-**Why does it run as root?** The power limits, the GPU clock range, CPU boost and SMT, the battery charge limit and the controller settings are all kernel sysfs files that only root may write. It doesn't read Steam login data or other private files, and it doesn't change system startup.
+**Why does it run as root?** The power limits, the GPU clock range, CPU boost and SMT, the battery charge limit and the controller settings are all kernel sysfs files that only root may write. It doesn't read Steam login data or other private files, and it only touches system startup when you turn on VRR from 30 Hz (see below).
 
 **Does it download anything?** Only `ryzenadj`, and only after you turn that backend on in Advanced: one pinned upstream release, checked against a fixed SHA-256 before use. Nothing else is fetched.
+
+**How does "VRR from 30 Hz" work?** The A8's screen can refresh down to 30 Hz, but its EDID (the description the screen hands the GPU driver) says 48 Hz, so below 48 fps the driver doubles frames instead of matching them. The driver only reads that range at boot, so A8Power fixes it at boot: it writes a corrected copy of the EDID (only the four range bytes and their checksums change, and only for the validated panel) into a small extra initrd, `/boot/a8power-edid.img`, and adds its own boot entry, a copy of the one you booted with plus that initrd and `drm.edid_firmware=eDP-1:edid/a8power-30-120.bin`. Your existing entries are never edited and stay in the boot menu as a fallback. The first restart uses the new entry once; only when that boot really shows the 30–120 Hz range does it become the default. After a kernel update the entry is refreshed from the original. Turning the option off (or uninstalling the plugin) restores the previous default and deletes both files; `bin/vrr-undo.sh` does the same by hand.
+
+**Which boot loaders work?** Only systemd-boot was tested on a real A8; the others are marked "experimental" in the plugin.
+- systemd-boot: the extra entry is tried once on the first restart, then becomes the default after a working boot.
+- GRUB: an extra menu entry in `custom.cfg`. It is tried once when GRUB can store that choice, otherwise pick it in the boot menu; it becomes the default only when GRUB is set to `GRUB_DEFAULT=saved`. Fedora-style GRUB gets its own entry file instead.
+- Fedora Atomic / Bazzite: the screen description and kernel arguments go into a new rpm-ostree deployment. The previous deployment stays in the boot menu (or run `rpm-ostree rollback`).
+- Limine: an extra entry at the end of `limine.conf`, picked in the boot menu. It only becomes the default if Limine remembers the last entry.
+- rEFInd: an extra line in `refind_linux.conf`, picked from the kernel's sub-menu; it moves to the top once a boot with it works.
+- SteamOS is not supported (read-only, A/B updated).
+
+Where you pick the entry yourself (GRUB without a stored choice, Limine, rEFInd) you need the boot menu. Controller navigation in those menus is unconfirmed, so a USB keyboard may be needed. If the screen misbehaves, pick the normal entry there, or run `bin/vrr-undo.sh` from ssh or a TTY.
+
+**Why is there no custom fan curve?** The fan controller caps the fan speed by CPU temperature: about 5,200 rpm below ~63 °C, about 7,200 rpm up to ~80 °C and about 8,000 rpm above. A curve can only choose a speed below that cap, so "100 % at 40 °C" still runs at ~5,200 rpm on a cool device. The presets (Quiet, Cool) work within the cap; a custom curve may come back if a firmware update lifts it.
 
 ---
 

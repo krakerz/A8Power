@@ -33,9 +33,9 @@ const PRESET_SWATCHES: { name: string; pct: [number, number, number] }[] = [
 ];
 
 const MODE_OPTIONS: SingleDropdownOption[] = [
-  { data: "static", label: "Static colour" },
-  { data: "battery", label: "Battery level" },
-  { data: "power", label: "Power draw" },
+  { data: "static", label: "Static" },
+  { data: "battery", label: "Battery" },
+  { data: "power", label: "Power" },
 ];
 
 const DEFAULT_POINTS_PCT: Record<"battery" | "power", RgbPoint[]> = {

@@ -18,6 +18,9 @@ import { showModalKeepFocus } from "../modalFocus";
 import { Run } from "../useClawState";
 import { DebouncedSlider, LightsSection } from "./LightsSection";
 
+// MSI firmware defaults; InputPlumber maps these keys to the back buttons.
+const FACTORY_KEYS: Record<ButtonName, string> = { m1: "KEY_RIGHTBRACE", m2: "KEY_LEFTBRACE" };
+
 function ButtonPickerModal({
   button,
   current,
@@ -155,6 +158,14 @@ export function ControllerSection({ state, run }: { state: ClawState; run: Run }
       </PanelSection>
 
       <PanelSection title="Back buttons">
+        <PanelSectionRow>
+          <Field
+            description={
+              "The factory keys ([ and ]) are what InputPlumber turns into back buttons for Steam Input. " +
+              "Change them only if you don't use Steam Input for M1/M2: the back buttons may stop working there."
+            }
+          />
+        </PanelSectionRow>
         {(["m1", "m2"] as ButtonName[]).map((btn) => {
           const current = c.buttons[btn];
           const canRestore = c.buttons_saved[btn] !== null && c.buttons_original[btn] !== null;
@@ -183,7 +194,10 @@ export function ControllerSection({ state, run }: { state: ClawState; run: Run }
                     }}
                   >
                     <span>{btn.toUpperCase()}</span>
-                    <span style={{ opacity: 0.7 }}>{buttonLabel(current)}</span>
+                    <span style={{ opacity: 0.7 }}>
+                      {buttonLabel(current)}
+                      {current === FACTORY_KEYS[btn] ? " (factory)" : ""}
+                    </span>
                   </div>
                 </ButtonItem>
               </PanelSectionRow>

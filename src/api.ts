@@ -134,6 +134,12 @@ export interface VrrState {
   is_default: boolean; // the VRR entry is now the default boot entry
   active: boolean; // the driver runs the 30-120 Hz range right now
   range: [number, number] | null; // the driver's active VRR range, when known
+  loader: string | null; // detected boot loader
+  experimental: boolean; // boot loader path not tested on hardware
+  first_boot: "oneshot" | "menu" | "deploy"; // how the first boot with it happens
+  can_default: boolean; // it can become (or stays) the default after a working boot
+  menu_title: string | null; // the boot menu entry to pick ("menu")
+  notice: string | null; // setup caveat to show as is
   base_missing: boolean; // the boot entry it was made from is gone
   panel: string | null;
 }

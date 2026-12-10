@@ -60,15 +60,28 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
   const vrrState = vrr.base_missing
     ? "Its base boot entry is gone (kernel removed?): turn it off and on again."
     : vrr.pending
-      ? "Restart to use it. The first restart tries it once; if that fails, the next one boots normally."
+      ? vrr.first_boot === "menu"
+        ? `Restart and pick "${vrr.menu_title}" in the boot menu.` +
+          (vrr.can_default
+            ? " It becomes the default once a boot with it works."
+            : " This boot loader can't make it the default.")
+        : vrr.first_boot === "deploy"
+          ? "Restart to use it: it's a new system deployment, and the previous one stays in the boot menu as a fallback."
+          : "Restart to use it. The first restart tries it once; if that fails, the next one boots normally."
       : vrr.booted_with && !vrr.active
         ? "Booted with it, but the driver kept 48 Hz: turn it off."
         : vrr.installed
-          ? "Active. Pick the normal entry in the boot menu to start without it."
-          : "Adds a boot entry with a corrected screen description; takes effect after a restart.";
+          ? vrr.first_boot === "deploy"
+            ? "Active. Turning it off makes a new deployment without it (restart needed)."
+            : "Active. Pick the normal entry in the boot menu to start without it."
+          : vrr.first_boot === "deploy"
+            ? "Adds the corrected screen description to a new system deployment; takes effect after a restart."
+            : "Adds a boot entry with a corrected screen description; takes effect after a restart.";
   const vrrDesc = vrr.supported
-    ? "Lets VRR go down to 30 Hz instead of 48 so games under 48 fps don't judder. " +
+    ? (vrr.experimental ? `Untested on ${vrr.loader}: keep a way back (see README). ` : "") +
+      "Lets VRR go down to 30 Hz instead of 48 so games under 48 fps don't judder. " +
       vrrState +
+      (vrr.notice ? " " + vrr.notice : "") +
       " 30 Hz is below MSI's official floor: if the screen flickers in low-fps scenes, turn it off."
     : (vrr.reason ?? "Not supported on this screen");
 
@@ -110,7 +123,7 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
       <PanelSection title="Display">
         <PanelSectionRow>
           <ToggleField
-            label="VRR from 30 Hz"
+            label={vrr.experimental ? "VRR from 30 Hz (experimental)" : "VRR from 30 Hz"}
             description={vrrDesc}
             checked={vrr.installed}
             disabled={!vrr.supported}
