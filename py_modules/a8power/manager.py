@@ -1,0 +1,798 @@
+import copy
+import functools
+import logging
+import threading
+
+from . import battery, controller, cpugpu, info, interlock, ppd, ppt, rgb, ryzenadj, sysio
+from .settings import Settings, new_profile
+
+MODES = ("eco", "balanced", "performance", "custom")
+LOCKABLE = ("performance", "custom")
+PPD_FOR_MODE = {"eco": "power-saver", "balanced": "balanced", "performance": "performance", "custom": "performance"}
+MODE_FOR_PPD = {"power-saver": "eco", "balanced": "balanced", "performance": "performance"}
+PERFORMANCE = {"pl1": 28, "pl2": 40, "pl3": 48}  # MSI stock; writing is needed as 0 can't be restored
+# Fallback limits when the firmware attributes aren't readable (ryzenadj backend).
+FALLBACK = {"pl1": (7, 35), "pl2": (7, 40), "pl3": (7, 48)}
+# Auto pl2/pl3 follow MSI stock ratios (28/40/48), capped at stock: no jump between steps.
+PL2_RATIO = 1.4
+PL3_RATIO = 1.7
+RESUME_JUMP_S = 10
+
+
+def _guard(fn):
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        with self.lock:
+            try:
+                err = fn(self, *args, **kwargs)
+            except Exception as exc:  # never raise into the frontend
+                self.log.exception("%s failed", fn.__name__)
+                return {"ok": False, "error": f"Unexpected error: {exc}"}
+            if isinstance(err, str):
+                return {"ok": False, "error": err}
+            result = {"ok": True, **(err or {})}
+            result["state"] = self._state()
+            return result
+
+    return wrapper
+
+
+class Controller:
+    def __init__(self, settings_dir: str, runtime_dir: str, decky_home: str, log=None):
+        self.log = log or logging.getLogger("a8power")
+        self.lock = threading.RLock()
+        self.s = Settings(settings_dir)
+        self.runtime_dir = runtime_dir
+        self.decky_home = decky_home
+        self.active_game: dict | None = None
+        self.notice: str | None = None
+        self._expected_ppd: str | None = None
+        self._last_ac = battery.ac_online()
+        self._last_clocks = sysio.clocks()
+
+    # ---- profiles -------------------------------------------------------
+    def _profiles(self) -> dict:
+        return self.s.get("profiles")
+
+    def _resolved_key(self) -> str:
+        game = self.active_game
+        if self.s.get("per_game_profiles") and game and game["appid"] in self._profiles():
+            return game["appid"]
+        return "default"
+
+    def _base(self) -> dict:
+        return self._profiles()[self._resolved_key()]
+
+    def _resolve(self, ac: bool | None) -> dict:
+        """The base profile, or its plugged-in part when AC profiles are on and one exists."""
+        base = self._base()
+        if self.s.get("ac_profiles") and ac and base.get("ac"):
+            return base["ac"]
+        return base
+
+    def _profile(self) -> dict:
+        return self._resolve(battery.ac_online())
+
+    def _edit_profile(self) -> dict:
+        """Profile that Power edits go into; creates the game / plugged-in profile on first change."""
+        game = self.active_game
+        profiles = self._profiles()
+        if self.s.get("per_game_profiles") and game:
+            if game["appid"] not in profiles:
+                base = {**copy.deepcopy(profiles["default"]), "name": game.get("name")}
+                base.pop("ac", None)
+                profiles[game["appid"]] = base
+            base = profiles[game["appid"]]
+        else:
+            base = profiles["default"]
+        if self.s.get("ac_profiles") and battery.ac_online():
+            if not base.get("ac"):
+                base["ac"] = {k: copy.deepcopy(base[k]) if k in base else v for k, v in new_profile().items()}
+            return base["ac"]
+        return base
+
+    # ---- limits ---------------------------------------------------------
+    def _backend(self) -> str:
+        return self.s.get("tdp_backend")
+
+    def _bounds(self) -> dict[str, tuple[int, int]]:
+        bounds = dict(FALLBACK)
+        cap = 40 if self.s.get("allow_40w") else 35
+        if self._backend() == "firmware":
+            fw = ppt.read()
+            if fw:
+                bounds = {a: (fw[a]["min"], fw[a]["max"]) for a in ppt.ATTRS}
+        lo, hi = bounds["pl1"]
+        bounds["pl1"] = (lo, min(hi, cap))
+        return bounds
+
+    def _targets(self, mode: str, custom: dict) -> dict[str, int]:
+        if mode == "performance":
+            return dict(PERFORMANCE)
+        b = self._bounds()
+        pl1 = max(b["pl1"][0], min(b["pl1"][1], int(custom.get("pl1") or 15)))
+        pl2 = custom.get("pl2") or min(PERFORMANCE["pl2"], round(pl1 * PL2_RATIO))
+        pl3 = custom.get("pl3") or min(PERFORMANCE["pl3"], round(pl1 * PL3_RATIO))
+        pl2 = max(pl1, max(b["pl2"][0], min(b["pl2"][1], pl2)))
+        pl3 = max(pl2, max(b["pl3"][0], min(b["pl3"][1], pl3)))
+        return {"pl1": pl1, "pl2": pl2, "pl3": pl3}
+
+    # ---- applying -------------------------------------------------------
+    def _locked_by(self) -> str | None:
+        return interlock.active_owner(self.decky_home)
+
+    def _binary(self) -> str | None:
+        return ryzenadj.binary(self.runtime_dir, self.s.get("use_system_ryzenadj"))
+
+    def _set_ppd(self, profile: str) -> str | None:
+        err = ppd.set_profile(profile)
+        if err is None:
+            self._expected_ppd = profile
+        return err
+
+    def _apply(self) -> str | None:
+        """Power mode, then CPU/GPU, controller and lights; the first error is reported."""
+        errors = [self._apply_power()]
+        prof = self._profile()
+        errors += [self._apply_cpugpu(prof), self._apply_controller(prof), self._apply_rgb()]
+        return next((e for e in errors if e), None)
+
+    def _apply_power(self) -> str | None:
+        prof = self._profile()
+        mode = prof["mode"]
+        if mode is None:
+            return None
+        if mode not in LOCKABLE:
+            return self._set_ppd(PPD_FOR_MODE[mode])
+        owner = self._locked_by()
+        if owner:
+            self.log.info("TDP locked: %s is managing it", owner)
+            return None
+        targets = self._targets(mode, prof["custom"])
+        if self._backend() == "ryzenadj":
+            return self._apply_ryzenadj(targets["pl1"])
+        if ppt.read() is None:
+            return "MSI firmware power limits are not available on this device"
+        err = self._set_ppd("performance")
+        if err:
+            return err
+        try:
+            ppt.write(targets)
+        except OSError as exc:
+            return f"Firmware rejected the power limits: {exc}"
+        return None
+
+    @staticmethod
+    def _cg(prof: dict) -> dict:
+        """CPU/GPU fields of a profile; profiles saved before 0.2.0 lack them."""
+        gpu = prof.get("gpu") or {}
+        return {
+            "cpu_boost": prof.get("cpu_boost"),
+            "smt": prof.get("smt"),
+            "gpu": {"mode": gpu.get("mode", "auto"), "min": gpu.get("min"), "max": gpu.get("max")},
+        }
+
+    def _apply_cpugpu(self, prof: dict) -> str | None:
+        owner = self._locked_by()
+        if owner:
+            self.log.info("CPU/GPU locked: %s is managing power", owner)
+            return None
+        want = self._cg(prof)
+        changed = dict(self.s.get("cpugpu_changed"))
+        errors: list[str] = []
+        for key, getter, setter, label in (
+            ("boost", cpugpu.boost, cpugpu.set_boost, "CPU boost"),
+            ("smt", cpugpu.smt, cpugpu.set_smt, "SMT"),
+        ):
+            value = want["cpu_boost" if key == "boost" else key]
+            if value is None and not changed[key]:
+                continue
+            target = True if value is None else value  # None restores stock: boost on, SMT on
+            current = getter()
+            if current is None or current == target:
+                changed[key] = False if value is None else changed[key]
+                continue
+            try:
+                setter(target)
+                changed[key] = value is not None
+            except OSError as exc:
+                errors.append(f"Could not set {label}: {exc}")
+        errors += self._apply_gpu(want["gpu"], changed)
+        self.s.set(cpugpu_changed=changed)
+        return errors[0] if errors else None
+
+    def _apply_gpu(self, want: dict, changed: dict) -> list[str]:
+        auto = want["mode"] != "range" or want["min"] is None or want["max"] is None
+        if auto and not changed["gpu"]:
+            return []
+        path = cpugpu.gpu_dir()
+        info = cpugpu.gpu()
+        if path is None or info is None:
+            return []
+        try:
+            if auto:
+                cpugpu.set_gpu_auto(path)
+                changed["gpu"] = False
+                self.log.info("GPU clock back to auto")
+            elif not (info["level"] == "manual" and info["sclk"] == (want["min"], want["max"])):
+                self.log.info(
+                    "GPU clock %s-%s MHz (was level %s, sclk %s)",
+                    want["min"], want["max"], info["level"], info["sclk"],
+                )
+                cpugpu.set_gpu_range(path, want["min"], want["max"])
+                changed["gpu"] = True
+                after = cpugpu.gpu()
+                if not after or after["sclk"] != (want["min"], want["max"]):
+                    self.log.warning("GPU clock not applied, driver reports %s", after)
+        except OSError as exc:
+            return [f"Could not set the GPU clock: {exc}"]
+        return []
+
+    def _apply_controller(self, prof: dict) -> str | None:
+        """Rumble from the profile and the global M1/M2 remaps; writes only on mismatch (the driver may reset)."""
+        path = controller.device()
+        if path is None:
+            return None
+        errors: list[str] = []
+        want = prof.get("rumble")
+        if want or self.s.get("rumble_changed"):
+            target = (want["left"], want["right"]) if want else (controller.DEFAULT_RUMBLE,) * 2
+            current = controller.rumble(path)
+            if current is not None:
+                try:
+                    if current != target:
+                        controller.set_rumble(path, *target)
+                        self.log.info("rumble %s (was %s)", target, current)
+                    if self.s.get("rumble_changed") != bool(want):
+                        self.s.set(rumble_changed=bool(want))
+                except OSError as exc:
+                    errors.append(f"Could not set the rumble strength: {exc}")
+        for name, value in self.s.get("buttons").items():
+            current = controller.button(path, name) if value else None
+            if current is None or current == value:
+                continue
+            try:
+                controller.set_button(path, name, value)
+                self.log.info("button %s -> %s (was %s)", name, value, current)
+            except OSError as exc:
+                errors.append(f"Could not remap {name.upper()}: {exc}")
+        return errors[0] if errors else None
+
+    def _rgb_locked_by(self) -> str | None:
+        return interlock.rgb_owner(self.decky_home)
+
+    def _apply_rgb(self) -> str | None:
+        if not self.s.get("rgb_control"):
+            return None
+        path, want = rgb.device(), self.s.get("rgb")
+        if path is None or not want:
+            return None
+        owner = self._rgb_locked_by()
+        if owner:
+            self.log.info("RGB locked: %s is managing the lights", owner)
+            return None
+        try:
+            done = rgb.write(path, want, rgb.read(path))
+        except OSError as exc:
+            return f"Could not set the lights: {exc}"
+        if done:
+            self.log.info("lights updated: %s", ", ".join(done))
+        return None
+
+    def _apply_ryzenadj(self, watts: int) -> str | None:
+        path = self._binary()
+        if path is None:
+            return "ryzenadj is not installed"
+        if self.s.get("ryzenadj_original") is None:
+            snap = ryzenadj.snapshot(path)
+            if snap:
+                self.s.set(ryzenadj_original={"values": snap, "ppd": ppd.get_profile()})
+        err = self._set_ppd("performance")
+        return err or ryzenadj.apply_tdp(path, watts)
+
+    def _leave_ryzenadj(self) -> None:
+        """Back to firmware limits: saved values when still valid, else a profile switch."""
+        orig = self.s.get("ryzenadj_original")
+        path = self._binary()
+        if orig and path and orig.get("ppd") == ppd.get_profile():
+            ryzenadj.restore(path, orig["values"])
+        else:
+            self._set_ppd("balanced")  # the next apply switches back and re-applies firmware limits
+        self.s.set(ryzenadj_original=None)
+
+    def _apply_battery(self) -> str | None:
+        end = 100 if self.s.get("full_once_pending") else self.s.get("charge_end")
+        if end is None:
+            return None
+        try:
+            battery.set_limit(end)
+        except OSError as exc:
+            return f"Could not set the charge limit: {exc}"
+        return None
+
+    def _finish_full_once(self) -> None:
+        if self.s.get("full_once_pending"):
+            cap, ac = battery.capacity(), battery.ac_online()
+            if (cap is not None and cap >= 100) or ac is False:
+                self.s.set(full_once_pending=False)
+                self._apply_battery()
+
+    def startup(self) -> None:
+        with self.lock:
+            self._finish_full_once()
+            for name, step in (("power", self._apply), ("battery", self._apply_battery)):
+                try:
+                    err = step()
+                except Exception:
+                    self.log.exception("startup %s apply failed", name)
+                    continue
+                if err:
+                    self.log.warning("startup %s apply: %s", name, err)
+
+    def tick(self) -> None:
+        """Called every few seconds: AC change, resume, external PPD change, full-charge end."""
+        with self.lock:
+            try:
+                self._tick()
+            except Exception:
+                self.log.exception("tick failed")
+
+    def _tick(self) -> None:
+        ac = battery.ac_online()
+        mono, boot = sysio.clocks()
+        resumed = (boot - self._last_clocks[1]) - (mono - self._last_clocks[0]) > RESUME_JUMP_S
+        self._last_clocks = (mono, boot)
+        self._finish_full_once()
+        current = ppd.get_profile()
+        if current and self._expected_ppd and current != self._expected_ppd:
+            self._expected_ppd = current
+            # While another TDP owner is active its profile switches are not ours to record.
+            if self._profile()["mode"] in LOCKABLE and not self._locked_by():
+                if current in ("power-saver", "balanced"):
+                    prof = self._edit_profile()
+                    prof["mode"] = MODE_FOR_PPD[current]
+                    self.s.save()
+                    self.notice = f"Power profile changed outside A8Power, mode is now {prof['mode']}"
+                elif self._backend() == "ryzenadj":
+                    # A profile switch re-applies firmware limits and wipes ryzenadj's.
+                    err = self._apply_power()
+                    if err:
+                        self.log.warning("re-apply after profile change: %s", err)
+        elif current and not self._expected_ppd:
+            self._expected_ppd = current
+        if resumed or ac != self._last_ac:
+            before = self._resolve(self._last_ac)["mode"]
+            self._last_ac = ac
+            self.log.info("re-applying after %s", "resume" if resumed else "AC change")
+            for step in (self._apply, self._apply_battery):
+                err = step()
+                if err:
+                    self.log.warning("re-apply: %s", err)
+            after = self._resolve(ac)["mode"]
+            if after and after != before and self.s.get("ac_profiles"):
+                self.notice = f"Switched to {after} mode ({'plugged in' if ac else 'on battery'})"
+        else:
+            # Something else (driver reset, another tool) may undo CPU/GPU settings; writes only on mismatch.
+            err = self._apply_cpugpu(self._profile())
+            if err:
+                self.log.warning("CPU/GPU re-apply: %s", err)
+            for name, step in (("controller", lambda: self._apply_controller(self._profile())), ("lights", self._apply_rgb)):
+                err = step()
+                if err:
+                    self.log.warning("%s re-apply: %s", name, err)
+
+    # ---- state ----------------------------------------------------------
+    def _ryzenadj_info(self) -> dict:
+        system = self.s.get("use_system_ryzenadj")
+        path = self._binary()
+        local = ryzenadj.local_path(self.runtime_dir)
+        return {
+            "installed": path is not None,
+            "version": None if path is None else (ryzenadj.VERSION if path == local else "system"),
+            "source": "system" if path and path != local else ("download" if path else None),
+            "use_system": system,
+            "system_available": ryzenadj.binary("", True) is not None,
+            "source_url": ryzenadj.SOURCE_URL,
+            "download_url": ryzenadj.URL,
+            "download_version": ryzenadj.VERSION,
+            "license": "LGPL-3.0",
+            "license_url": ryzenadj.LICENSE_URL,
+        }
+
+    def _cpu_gpu_state(self, prof: dict) -> dict:
+        gpu = cpugpu.gpu()
+        smt = cpugpu.smt()
+        boost = cpugpu.boost()
+        return {
+            "boost_available": boost is not None,
+            "boost": boost,
+            "smt_available": smt is not None,
+            "smt": smt,
+            "gpu_available": gpu is not None,
+            "gpu_level": gpu and gpu["level"],
+            "gpu_sclk": gpu and gpu["sclk"] and list(gpu["sclk"]),
+            "gpu_range": gpu and list(gpu["range"]),
+            "profile": self._cg(prof),
+        }
+
+    def _controller_state(self, prof: dict) -> dict:
+        path = controller.device()
+        saved = self.s.get("buttons")
+        original = self.s.get("buttons_original")
+        want = prof.get("rumble")
+        rng = controller.rumble_range(path) if path else None
+        cur = controller.rumble(path) if path else None
+        return {
+            "available": path is not None,
+            "rumble": cur and {"left": cur[0], "right": cur[1]},
+            "rumble_profile": want and {"left": want["left"], "right": want["right"]},
+            "rumble_range": rng and list(rng),
+            "rumble_default": controller.DEFAULT_RUMBLE,
+            "buttons": {n: controller.button(path, n) if path else None for n in controller.BUTTONS},
+            "buttons_saved": {n: saved.get(n) for n in controller.BUTTONS},
+            "buttons_original": {n: original.get(n) for n in controller.BUTTONS},
+            "options": controller.options(path) if path else [],
+        }
+
+    def _rgb_state(self) -> dict:
+        path = rgb.device()
+        lim = rgb.limits(path) if path else None
+        return {
+            "available": path is not None,
+            "control": self.s.get("rgb_control"),
+            "locked_by": self._rgb_locked_by(),
+            "current": rgb.read(path) if path else None,
+            "saved": self.s.get("rgb"),
+            "effects": lim["effects"] if lim else [],
+            "max_brightness": lim["max_brightness"] if lim else None,
+            "max_color": lim["max_color"] if lim else None,
+            "speed_range": lim["speed_range"] if lim else None,
+        }
+
+    def _state(self) -> dict:
+        prof = self._profile()
+        profiles = self._profiles()
+        ac = battery.ac_online()
+        current_ppd = ppd.get_profile()
+        mode = prof["mode"] or MODE_FOR_PPD.get(current_ppd or "")
+        bounds = self._bounds()
+        game_profiles = [
+            {"appid": k, "name": v.get("name")} for k, v in profiles.items() if k != "default"
+        ]
+        end = battery.read_limit()
+        return {
+            "mode": mode,
+            "mode_saved": prof["mode"] is not None,
+            "ppd": current_ppd,
+            "platform_profile": sysio.read(info.PLATFORM_PROFILE),
+            "epp": sysio.read(info.EPP),
+            "ppt": ppt.read(),
+            "custom": prof["custom"],
+            "targets": self._targets("custom", prof["custom"]),
+            "bounds": {k: list(v) for k, v in bounds.items()},
+            "advanced": prof["advanced"],
+            "ac_profiles": self.s.get("ac_profiles"),
+            "ac_online": bool(ac),
+            "active_power_source": "ac" if ac else "battery",
+            "has_ac_profile": bool(self._base().get("ac")),
+            "cpu_gpu": self._cpu_gpu_state(prof),
+            "controller": self._controller_state(prof),
+            "rgb": self._rgb_state(),
+            "allow_40w": self.s.get("allow_40w"),
+            "locked_by": self._locked_by(),
+            "notice": self.notice,
+            "per_game_profiles": self.s.get("per_game_profiles"),
+            "active_game": self.active_game,
+            "active_profile_key": self._resolved_key(),
+            "game_profiles": game_profiles,
+            "backend": {"name": self._backend(), "ryzenadj": self._ryzenadj_info()},
+            "ac": battery.ac_online(),
+            "battery": {
+                "limit": end,
+                "saved_limit": self.s.get("charge_end"),
+                "full_once_pending": self.s.get("full_once_pending"),
+                **battery.health(),
+            },
+        }
+
+    @staticmethod
+    def get_info() -> dict:
+        try:
+            return {"ok": True, **info.get_info()}
+        except Exception as exc:
+            return {"ok": False, "error": f"Unexpected error: {exc}"}
+
+    def get_state(self) -> dict:
+        with self.lock:
+            try:
+                return {"ok": True, **self._state()}
+            except Exception as exc:
+                self.log.exception("get_state failed")
+                return {"ok": False, "error": f"Unexpected error: {exc}"}
+
+    # ---- power controls -------------------------------------------------
+    @_guard
+    def set_mode(self, mode: str):
+        if mode not in MODES:
+            return f"Unknown mode {mode}"
+        owner = self._locked_by()
+        if mode in LOCKABLE and owner:
+            return f"Locked: {owner} is managing TDP"
+        self._edit_profile()["mode"] = mode
+        self.s.save()
+        self.notice = None
+        return self._apply()
+
+    @_guard
+    def set_custom(self, pl1: int, pl2: int | None = None, pl3: int | None = None):
+        try:
+            pl1 = int(pl1)
+            pl2 = None if pl2 is None else int(pl2)
+            pl3 = None if pl3 is None else int(pl3)
+        except (TypeError, ValueError):
+            return "Power limits must be whole numbers"
+        bounds = self._bounds()
+        pl1 = max(bounds["pl1"][0], min(bounds["pl1"][1], pl1))
+        for name, val in (("pl2", pl2), ("pl3", pl3)):
+            if val is not None and not bounds[name][0] <= val <= bounds[name][1]:
+                return f"{name} must be between {bounds[name][0]} and {bounds[name][1]} W"
+        if pl2 is not None and pl2 < pl1:
+            return "pl2 must not be lower than pl1"
+        if pl3 is not None and pl3 < (pl2 if pl2 is not None else pl1):
+            return "pl3 must not be lower than pl2"
+        prof = self._edit_profile()
+        prof["custom"] = {"pl1": pl1, "pl2": pl2, "pl3": pl3}
+        self.s.save()
+        return self._apply() if prof["mode"] == "custom" else None
+
+    @_guard
+    def set_setting(self, key: str, value):
+        if key == "advanced":
+            self._edit_profile()["advanced"] = bool(value)
+            self.s.save()
+        elif key == "allow_40w":
+            self.s.set(allow_40w=bool(value))
+            return self._apply()
+        elif key == "ac_profiles":
+            self.s.set(ac_profiles=bool(value))
+            self.notice = None
+            return self._apply()
+        elif key == "per_game_profiles":
+            self.s.set(per_game_profiles=bool(value))
+            return self._apply()
+        elif key == "use_system_ryzenadj":
+            self.s.set(use_system_ryzenadj=bool(value))
+        elif key == "tdp_backend":
+            return self._set_backend(value)
+        elif key == "rgb_control":
+            return self._set_rgb_control(bool(value))
+        else:
+            return f"Unknown setting {key}"
+
+    def _set_rgb_control(self, on: bool) -> str | None:
+        if not on:
+            self.s.set(rgb_control=False)
+            return None
+        owner = self._rgb_locked_by()
+        if owner:
+            return f"Locked: {owner} is managing the lights"
+        path = rgb.device()
+        if path is None:
+            return "RGB lights are not available on this device"
+        if not self.s.get("rgb"):
+            now = rgb.read(path)
+            if any(v is None for k, v in now.items() if k != "speed"):
+                return "Could not read the current light settings"
+            self.s.set(rgb=now)
+        self.s.set(rgb_control=True)
+        return self._apply_rgb()
+
+    @_guard
+    def set_rgb(self, values: dict):
+        """Partial {enabled, effect, brightness, color: [r, g, b], speed}; needs rgb_control on."""
+        if not self.s.get("rgb_control"):
+            return "Turn on light control first"
+        owner = self._rgb_locked_by()
+        if owner:
+            return f"Locked: {owner} is managing the lights"
+        path = rgb.device()
+        if path is None:
+            return "RGB lights are not available on this device"
+        clean = rgb.validate(values, rgb.limits(path))
+        if isinstance(clean, str):
+            return clean
+        self.s.set(rgb={**(self.s.get("rgb") or {}), **clean})
+        return self._apply_rgb()
+
+    @_guard
+    def set_rumble(self, left: int | None, right: int | None):
+        """Rumble strength of the active profile; (None, None) goes back to the default."""
+        path = controller.device()
+        if path is None:
+            return "Controller settings are not available on this device"
+        value = None
+        if not (left is None and right is None):
+            lo, hi = controller.rumble_range(path)
+            value = {}
+            for name, raw in (("left", left), ("right", right)):
+                if isinstance(raw, float) and raw.is_integer():
+                    raw = int(raw)
+                if isinstance(raw, bool) or not isinstance(raw, int):
+                    return "Rumble strength must be a whole number"
+                if not lo <= raw <= hi:
+                    return f"Rumble strength must be between {lo} and {hi}"
+                value[name] = raw
+        self._edit_profile()["rumble"] = value
+        self.s.save()
+        return self._apply_controller(self._profile())
+
+    @_guard
+    def set_button(self, button: str, value: str | None):
+        """Remap M1 or M2 to one of the driver's options; None restores the original mapping."""
+        path = controller.device()
+        if path is None:
+            return "Controller settings are not available on this device"
+        if button not in controller.BUTTONS:
+            return f"Unknown button {button}"
+        wanted = dict(self.s.get("buttons"))
+        original = dict(self.s.get("buttons_original"))
+        if value is None:
+            orig = original.get(button)
+            try:
+                if orig is not None and controller.button(path, button) != orig:
+                    controller.set_button(path, button, orig)
+            except OSError as exc:
+                return f"Could not restore {button.upper()}: {exc}"
+            wanted[button] = original[button] = None
+            self.s.set(buttons=wanted, buttons_original=original)
+            return None
+        if value not in controller.options(path):
+            return f"{value} is not a mapping this controller supports"
+        if original.get(button) is None:
+            original[button] = controller.button(path, button)
+        wanted[button] = value
+        self.s.set(buttons=wanted, buttons_original=original)
+        return self._apply_controller(self._profile())
+
+    @_guard
+    def set_cpu_gpu(self, key: str, value):
+        """key: cpu_boost (bool|None), smt (bool|None) or gpu ({mode, min, max})."""
+        owner = self._locked_by()
+        if owner:
+            return f"Locked: {owner} is managing power"
+        if key in ("cpu_boost", "smt"):
+            if value is not None:
+                value = bool(value)
+            avail = cpugpu.boost() if key == "cpu_boost" else cpugpu.smt()
+            if value is not None and avail is None:
+                return "CPU boost is not available" if key == "cpu_boost" else "SMT is not available"
+        elif key == "gpu":
+            value = self._valid_gpu(value)
+            if isinstance(value, str):
+                return value
+        else:
+            return f"Unknown CPU/GPU setting {key}"
+        self._edit_profile()[key] = value
+        self.s.save()
+        return self._apply_cpugpu(self._profile())
+
+    @staticmethod
+    def _valid_gpu(value) -> dict | str:
+        auto = {"mode": "auto", "min": None, "max": None}
+        mode = value.get("mode") if isinstance(value, dict) else None
+        if mode == "auto":
+            return auto
+        if mode != "range":
+            return "GPU clock mode must be auto or range"
+        info = cpugpu.gpu()
+        if info is None:
+            return "GPU clock control is not available on this device"
+        try:
+            lo, hi = round(float(value["min"])), round(float(value["max"]))
+        except (KeyError, TypeError, ValueError):
+            return "GPU clocks must be whole MHz values"
+        bounds = info["range"]
+        for name, val in (("min", lo), ("max", hi)):
+            if not bounds[0] <= val <= bounds[1]:
+                return f"GPU {name} clock must be between {bounds[0]} and {bounds[1]} MHz"
+        if lo > hi:
+            return "GPU min clock must not be higher than the max"
+        return {"mode": "range", "min": lo, "max": hi}
+
+    def _set_backend(self, value) -> str | None:
+        if value not in ("firmware", "ryzenadj"):
+            return f"Unknown backend {value}"
+        if value == self._backend():
+            return None
+        if value == "ryzenadj":
+            if self._binary() is None:
+                return "Install ryzenadj first"
+            owner = self._locked_by()
+            if owner:
+                return f"Locked: {owner} is managing TDP"
+            self.s.set(tdp_backend=value)
+        else:
+            self._leave_ryzenadj()
+            self.s.set(tdp_backend=value)
+        return self._apply()
+
+    @_guard
+    def set_active_game(self, appid: str | None, name: str | None = None):
+        before = self._resolved_key()
+        mode_before = self._profile()["mode"]
+        self.active_game = {"appid": str(appid), "name": name} if appid else None
+        if self.active_game and str(appid) in self._profiles():
+            self._profiles()[str(appid)]["name"] = name or self._profiles()[str(appid)].get("name")
+            self.s.save()
+        self.notice = None
+        err = self._apply() if self.s.get("per_game_profiles") else None
+        if err:
+            return err
+        after = self._resolved_key()
+        mode = self._profile()["mode"]
+        return {
+            "profile_changed": before != after,
+            "profile_key": after,
+            "mode_changed": mode != mode_before,
+            "mode": mode,
+        }
+
+    @_guard
+    def delete_game_profile(self, appid: str):
+        appid = str(appid)
+        if appid == "default" or appid not in self._profiles():
+            return "No such game profile"
+        del self._profiles()[appid]
+        self.s.save()
+        return self._apply() if self.s.get("per_game_profiles") else None
+
+    @_guard
+    def reset_ac_profile(self):
+        base = self._base()
+        if not base.get("ac"):
+            return "No plugged-in profile to reset"
+        del base["ac"]
+        self.s.save()
+        return self._apply()
+
+    # ---- ryzenadj -------------------------------------------------------
+    @_guard
+    def install_ryzenadj(self):
+        try:
+            ryzenadj.install(self.runtime_dir)
+        except ryzenadj.RyzenadjError as exc:
+            return str(exc)
+        self.s.set(ryzenadj_version=ryzenadj.VERSION)
+
+    @_guard
+    def remove_ryzenadj(self):
+        if self._backend() == "ryzenadj":
+            self._leave_ryzenadj()
+            self.s.set(tdp_backend="firmware")
+        ryzenadj.remove(self.runtime_dir)
+        self.s.set(ryzenadj_version=None)
+        return self._apply()
+
+    # ---- battery --------------------------------------------------------
+    @_guard
+    def set_charge_limit(self, end: int):
+        try:
+            end = int(end)
+        except (TypeError, ValueError):
+            return "The charge limit must be a whole number"
+        if not battery.MIN_END <= end <= 100:
+            return f"The charge limit must be between {battery.MIN_END} and 100"
+        self.s.set(charge_end=end, full_once_pending=False)
+        return self._apply_battery()
+
+    @_guard
+    def charge_full_once(self):
+        if self.s.get("charge_end") is None:
+            self.s.set(charge_end=battery.read_limit() or 100)
+        self.s.set(full_once_pending=True)
+        return self._apply_battery()
+
+    @_guard
+    def cancel_full_once(self):
+        self.s.set(full_once_pending=False)
+        return self._apply_battery()

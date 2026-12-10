@@ -1,0 +1,9 @@
+node_modules/
+dist/
+out/
+__pycache__/
+*.pyc
+*.zip
+.env
+.DS_Store
+.pytest_cache/

@@ -1,0 +1,93 @@
+import asyncio
+import os
+import sys
+
+import decky
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "py_modules"))
+
+from a8power.manager import Controller  # noqa: E402
+from a8power.migrate import migrate_from_clawpower  # noqa: E402
+
+POLL_SECONDS = 5
+
+
+class Plugin:
+    controller: Controller
+    _task: asyncio.Task | None = None
+
+    async def _main(self):
+        migrate_from_clawpower(decky.DECKY_PLUGIN_SETTINGS_DIR, decky.DECKY_PLUGIN_RUNTIME_DIR, decky.logger)
+        self.controller = Controller(
+            decky.DECKY_PLUGIN_SETTINGS_DIR,
+            decky.DECKY_PLUGIN_RUNTIME_DIR,
+            decky.DECKY_HOME,
+            decky.logger,
+        )
+        await asyncio.to_thread(self.controller.startup)
+        self._task = asyncio.create_task(self._poll())
+        decky.logger.info("A8Power loaded")
+
+    async def _poll(self):
+        while True:
+            await asyncio.sleep(POLL_SECONDS)
+            await asyncio.to_thread(self.controller.tick)
+
+    async def _unload(self):
+        if self._task:
+            self._task.cancel()
+        decky.logger.info("A8Power unloaded")
+
+    async def get_version(self):
+        return decky.DECKY_PLUGIN_VERSION
+
+    async def get_state(self):
+        return await asyncio.to_thread(self.controller.get_state)
+
+    async def set_mode(self, mode: str):
+        return await asyncio.to_thread(self.controller.set_mode, mode)
+
+    async def set_custom(self, pl1: int, pl2: int | None = None, pl3: int | None = None):
+        return await asyncio.to_thread(self.controller.set_custom, pl1, pl2, pl3)
+
+    async def set_setting(self, key: str, value):
+        return await asyncio.to_thread(self.controller.set_setting, key, value)
+
+    async def set_cpu_gpu(self, key: str, value=None):
+        return await asyncio.to_thread(self.controller.set_cpu_gpu, key, value)
+
+    async def set_rumble(self, left: int | None = None, right: int | None = None):
+        return await asyncio.to_thread(self.controller.set_rumble, left, right)
+
+    async def set_button(self, button: str, value: str | None = None):
+        return await asyncio.to_thread(self.controller.set_button, button, value)
+
+    async def set_rgb(self, values: dict):
+        return await asyncio.to_thread(self.controller.set_rgb, values)
+
+    async def get_info(self):
+        return await asyncio.to_thread(self.controller.get_info)
+
+    async def set_active_game(self, appid: str | None, name: str | None = None):
+        return await asyncio.to_thread(self.controller.set_active_game, appid, name)
+
+    async def delete_game_profile(self, appid: str):
+        return await asyncio.to_thread(self.controller.delete_game_profile, appid)
+
+    async def reset_ac_profile(self):
+        return await asyncio.to_thread(self.controller.reset_ac_profile)
+
+    async def install_ryzenadj(self):
+        return await asyncio.to_thread(self.controller.install_ryzenadj)
+
+    async def remove_ryzenadj(self):
+        return await asyncio.to_thread(self.controller.remove_ryzenadj)
+
+    async def set_charge_limit(self, end: int):
+        return await asyncio.to_thread(self.controller.set_charge_limit, end)
+
+    async def charge_full_once(self):
+        return await asyncio.to_thread(self.controller.charge_full_once)
+
+    async def cancel_full_once(self):
+        return await asyncio.to_thread(self.controller.cancel_full_once)
