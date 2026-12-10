@@ -165,4 +165,10 @@ def state(ok: bool, reason: str | None, boot: dict) -> dict:
         "range": list(rng) if rng else None,
         "base_missing": ok and boot["base_missing"],
         "panel": PANEL if ok else None,
+        "loader": boot.get("loader") if ok else None,
+        "experimental": ok and boot.get("experimental", False),
+        "first_boot": boot.get("first_boot", "oneshot"),
+        "can_default": ok and boot.get("can_default", False),
+        "menu_title": boot.get("menu_title") if ok else None,
+        "notice": boot.get("notice") if ok else None,
     }

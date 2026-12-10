@@ -278,3 +278,36 @@ def test_startup_syncs(dev, boot, tmp_path):
     boot.ctl.clear()
     Controller(str(tmp_path / "settings"), str(tmp_path / "runtime"), DECKY).startup()
     assert ["bootctl", "set-default", "a8power-vrr.conf"] in boot.ctl
+
+
+def _no_systemd_boot(dev):
+    (dev.root / "sys/firmware/efi/efivars" / f"LoaderInfo-{bootvrr.LOADER_GUID}").unlink()
+
+
+def test_steamos_is_refused(dev, boot):
+    _no_systemd_boot(dev)
+    dev.put("etc/os-release", 'NAME="SteamOS"\nID=steamos\n')
+    ok, reason = bootvrr.support()
+    assert not ok and "SteamOS" in reason
+
+
+def test_ostree_detected_without_systemd_boot(dev, boot, monkeypatch):
+    _no_systemd_boot(dev)
+    dev.put("run/ostree-booted", "")
+    assert bootvrr.backend().name == "Fedora Atomic (rpm-ostree)"
+
+
+def test_systemd_boot_wins_over_grub(dev, boot):
+    dev.put("boot/grub/grub.cfg", "menuentry 'x' {\n}\n")
+    assert isinstance(bootvrr.backend(), bootvrr.SystemdBoot)
+
+
+def test_no_loader(dev, boot):
+    _no_systemd_boot(dev)
+    ok, reason = bootvrr.support()
+    assert not ok and "No supported boot loader" in reason
+
+
+def test_status_keys_for_systemd_boot(dev, boot):
+    st = bootvrr.status()
+    assert st["first_boot"] == "oneshot" and st["experimental"] is False and st["loader"] == "systemd-boot"

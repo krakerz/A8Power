@@ -196,6 +196,7 @@ export function PowerSection({ state, run }: { state: ClawState; run: Run }) {
             <DropdownItem
               label="CPU energy preference"
               description="How eagerly the CPU raises its clocks within the power limit. Saved per mode."
+              layout="below"
               rgOptions={[
                 { data: "auto", label: `Auto (${state.epp.auto_value ? EPP_LABELS[state.epp.auto_value] : "follows the mode"})` },
                 ...state.epp.choices.map((c) => ({ data: c, label: EPP_LABELS[c] })),

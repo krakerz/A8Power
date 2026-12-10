@@ -20,7 +20,15 @@ function InfoRows({ title, rows }: { title: string; rows: [string, string][] }) 
         <PanelSectionRow key={label}>
           <Field label={label} childrenContainerWidth="min">
             {/* a long value wraps inside the row instead of running past the panel edge */}
-            <span style={{ display: "block", maxWidth: "14em", textAlign: "right", overflowWrap: "anywhere" }}>
+            <span
+              style={{
+                display: "block",
+                maxWidth: "14em",
+                textAlign: "right",
+                whiteSpace: value.length <= 18 ? "nowrap" : undefined,
+                overflowWrap: "anywhere",
+              }}
+            >
               {value}
             </span>
           </Field>
@@ -76,11 +84,11 @@ export function InfoSection({ state }: { state: ClawState }) {
   });
 
   const powerClocks: [string, string][] = [];
-  if (info.cpu_power !== null) powerClocks.push(["CPU power", `${info.cpu_power} W`]);
   if (info.cpu_clock_mhz !== null) {
     powerClocks.push(["CPU clock", `${info.cpu_clock_mhz[0]} / ${info.cpu_clock_mhz[1]} MHz`]);
   }
   if (info.gpu_clock_mhz !== null) powerClocks.push(["GPU clock", `${info.gpu_clock_mhz} MHz`]);
+  if (info.cpu_power !== null) powerClocks.push(["CPU power", `${info.cpu_power} W`]);
   if (info.gpu_power !== null) powerClocks.push(["Package power", `${info.gpu_power} W`]);
   if (state.battery.watts !== null) {
     const w = state.battery.watts;

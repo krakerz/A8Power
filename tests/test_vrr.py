@@ -82,7 +82,8 @@ def test_state_shape(dev, monkeypatch):
     st = vrr.state(True, None, BOOT)
     assert st == {"supported": True, "reason": None, "installed": True, "pending": True, "booted_with": False,
                   "is_default": False, "active": False, "range": None, "base_missing": False,
-                  "panel": "PN8007QB1-2"}
+                  "panel": "PN8007QB1-2", "loader": None, "experimental": False, "first_boot": "oneshot",
+                  "can_default": False, "menu_title": None, "notice": None}
     st = vrr.state(False, "nope", BOOT)
     assert not st["supported"] and not st["installed"] and not st["pending"] and st["panel"] is None
     assert vrr.state(True, None, {**BOOT, "booted_with": True})["pending"] is False

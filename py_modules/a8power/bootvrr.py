@@ -6,64 +6,20 @@ distro's entry files are never edited: the kernel-update tooling regenerates the
 
 Safety: the entry is used for the next boot only (one-shot). It becomes the default once a boot with it really
 shows the wide range; if that boot fails, the next boot is the normal entry again.
-Only systemd-boot is supported; SystemdBoot is the seam for other boot loaders.
+Backends in BACKENDS (first whose detect() is true wins) implement detect, problem, install, status, sync, remove
+and the attrs name and experimental.
 """
 
 import re
 
-from . import sysio, vrr
+from . import bootgrub, bootlimine, bootostree, bootrefind, sysio, vrr
+from .bootkit import FIRMWARE, IMG, LOADER_GUID, TITLE_SUFFIX, cpio_newc, efivar, os_release  # noqa: F401 (tests use bootvrr.*)
 
 ESP = "/boot"
 ENTRIES = f"{ESP}/loader/entries"
 ENTRY_ID = "a8power-vrr.conf"
-IMG = "a8power-edid.img"
-FIRMWARE = "edid/a8power-30-120.bin"
-EFIVARS = "/sys/firmware/efi/efivars"
-LOADER_GUID = "4a67b082-0a4c-41cf-b6c7-440b29bb8c4f"
-TITLE_SUFFIX = " + VRR 30-120 Hz"
 MARKER = "# A8Power: VRR 30-120 Hz, from {base}. Remove it in A8Power, or delete this file and /boot/a8power-edid.img"
 MARKER_RE = re.compile(r"^# A8Power: VRR 30-120 Hz, from (\S+\.conf)\. Remove it")
-
-
-def _pad4(n: int) -> int:
-    return -n % 4
-
-
-def _cpio_entry(ino: int, mode: int, nlink: int, name: str, data: bytes = b"") -> bytes:
-    raw_name = name.encode() + b"\0"
-    fields = (ino, mode, 0, 0, nlink, 0, len(data), 0, 0, 0, 0, len(raw_name), 0)
-    head = b"070701" + b"".join(b"%08X" % f for f in fields)
-    body = head + raw_name
-    body += b"\0" * _pad4(len(body))
-    return body + data + b"\0" * _pad4(len(data))
-
-
-def cpio_newc(files: dict[str, bytes]) -> bytes:
-    """A newc cpio archive of `files` (path -> bytes), with the parent directories the kernel needs."""
-    out = b""
-    ino = 1
-    dirs: list[str] = []
-    for path in files:
-        parts = path.split("/")[:-1]
-        for i in range(1, len(parts) + 1):
-            d = "/".join(parts[:i])
-            if d not in dirs:
-                dirs.append(d)
-    for d in dirs:
-        out += _cpio_entry(ino, 0o040755, 2, d)
-        ino += 1
-    for path, data in files.items():
-        out += _cpio_entry(ino, 0o100644, 1, path, data)
-        ino += 1
-    return out + _cpio_entry(0, 0, 1, "TRAILER!!!")
-
-
-def efivar(name: str) -> str | None:
-    """A systemd-boot loader variable as text: 4 attribute bytes, then a UTF-16LE NUL-terminated string."""
-    data = sysio.read_bytes(f"{EFIVARS}/{name}-{LOADER_GUID}")
-    if len(data) <= 4:
-        return None
-    return data[4:].decode("utf-16-le", errors="ignore").split("\0")[0] or None
 
 
 def _conf_id(entry_id: str) -> str:
@@ -74,7 +30,7 @@ def _key(line: str) -> str:
     return line.split(None, 1)[0] if line.strip() else ""
 
 
-def render_entry(base_text: str, base_id: str, connector: str) -> str:
+def render_entry(base_text: str, base_id: str, connector: str, img_path: str = f"/{IMG}") -> str:
     """Our entry from the base entry's text; raises ValueError when the base can't be booted with a new initrd."""
     base_id = _conf_id(base_id)
     lines = [ln for ln in base_text.splitlines() if not MARKER_RE.match(ln)]
@@ -93,15 +49,21 @@ def render_entry(base_text: str, base_id: str, connector: str) -> str:
         out.insert(0, f"title {base_id.removesuffix('.conf')}{TITLE_SUFFIX}")
         keys.insert(0, "title")
     after = max((i for i, k in enumerate(keys) if k == "initrd"), default=keys.index("linux"))
-    out.insert(after + 1, f"initrd /{IMG}")
+    out.insert(after + 1, f"initrd {img_path}")
     return "\n".join([MARKER.format(base=base_id), *out]) + "\n"
 
 
 class SystemdBoot:
     """Entry files, loader variables and bootctl of systemd-boot."""
 
+    name = "systemd-boot"
+    experimental = False
+
     def detect(self) -> bool:
         return (efivar("LoaderInfo") or "").startswith("systemd-boot") and sysio.exists(ENTRIES)
+
+    def problem(self) -> str | None:
+        return None
 
     def booted(self) -> str | None:
         return efivar("LoaderEntrySelected")
@@ -142,41 +104,152 @@ class SystemdBoot:
         code, _, err = sysio.run(["bootctl", *args])
         return None if code == 0 else (err.strip() or "bootctl failed")
 
+    def _marker_base(self) -> str | None:
+        text = self.read_entry(ENTRY_ID)
+        found = MARKER_RE.match(text.splitlines()[0]) if text else None
+        return found.group(1) if found else None
 
-BACKEND = SystemdBoot()
+    def base_entry(self) -> str | None:
+        """The entry ours is made from: the booted one, or (when booted with ours) the one in our marker."""
+        booted = self.booted()
+        if booted and _conf_id(booted) != ENTRY_ID:
+            return _conf_id(booted)
+        return self._marker_base()
+
+    def _render(self, base: str, connector: str | None) -> str:
+        text = self.read_entry(base)
+        if text is None:
+            raise ValueError(f"The boot entry {base} was not found")
+        if not connector:
+            raise ValueError("No built-in screen found")
+        return render_entry(text, base, connector)
+
+    def install(self, edid: bytes, connector: str) -> str | None:
+        """Write the initrd and the entry, boot with them once. Returns an error string, None on success."""
+        base = self.base_entry()
+        if not base:
+            return "Could not tell which boot entry is running"
+        try:
+            entry = self._render(base, connector)
+            self.write_img(cpio_newc({f"usr/lib/firmware/{FIRMWARE}": edid}))
+            self.write_entry(entry)
+            err = self.bootctl("set-oneshot", ENTRY_ID)
+        except (ValueError, OSError) as exc:
+            err = str(getattr(exc, "strerror", None) or exc)
+        if err:
+            self.delete_files()
+            return err
+        return None
+
+    def status(self) -> dict:
+        installed = self.installed()
+        base = self.base_entry() if installed else None
+        base_text = self.read_entry(base) if base else None
+        stale = False
+        if installed and base_text is not None:
+            try:
+                stale = self.read_entry(ENTRY_ID) != self._render(base, vrr.connector()).rstrip()
+            except ValueError:
+                stale = False
+        return {
+            "installed": installed,
+            "base": base,
+            "booted_with": self.booted() == ENTRY_ID,
+            "is_default": self.default() == ENTRY_ID,
+            "base_missing": installed and base_text is None,
+            "stale": stale,
+            "loader": self.name,
+            "experimental": self.experimental,
+            "first_boot": "oneshot",
+            "can_default": True,
+            "menu_title": None,
+            "notice": None,
+        }
+
+    def sync(self, log) -> None:
+        """At plugin start: refresh our entry after a kernel update, keep it as default once a boot with it worked."""
+        st = self.status()
+        if not st["installed"]:
+            return
+        if st["stale"]:
+            try:
+                self.write_entry(self._render(st["base"], vrr.connector()))
+                log.info("VRR boot entry updated from %s", st["base"])
+            except (ValueError, OSError) as exc:
+                log.warning("VRR boot entry not updated: %s", exc)
+        if st["booted_with"]:
+            if vrr.active_range() == vrr.WIDE:
+                if not st["is_default"]:
+                    err = self.bootctl("set-default", ENTRY_ID)
+                    if err:
+                        log.warning("VRR boot entry could not be made the default: %s", err)
+                    else:
+                        log.info("VRR boot entry is now the default")
+            else:
+                log.warning("Booted with the VRR entry but the range is %s: not making it the default", vrr.active_range())
+
+    def remove(self) -> str | None:
+        """Back to the normal boot entry and delete our files. Idempotent. Returns an error string, None on success."""
+        base = self.base_entry()
+        if self.default() == ENTRY_ID:
+            err = self.bootctl("set-default", "")
+            if err:
+                return err
+        if self.oneshot() == ENTRY_ID:
+            self.bootctl("set-oneshot", "")
+        if self.booted() == ENTRY_ID and base:
+            self.bootctl("set-oneshot", base)
+        try:
+            self.delete_files()
+        except OSError as exc:
+            return f"Could not delete the boot files: {exc.strerror or exc}"
+        return None
+
+
+class SteamOS:
+    """Detected only to be refused: its system is read-only and A/B-updated."""
+
+    name = "SteamOS"
+    experimental = False
+
+    def detect(self) -> bool:
+        return os_release().get("ID") == "steamos"
+
+    def problem(self) -> str | None:
+        return "SteamOS keeps its system read-only and A/B-updated: A8Power can't add a boot entry there"
+
+
+BACKENDS = (
+    SteamOS(),
+    SystemdBoot(),
+    bootostree.Ostree(),
+    bootlimine.Limine(),
+    bootrefind.Refind(),
+    bootgrub.GrubBls(),
+    bootgrub.Grub(),
+)
+
+
+def backend():
+    """The first backend that detects its boot loader, None when there is none."""
+    return next((b for b in BACKENDS if b.detect()), None)
 
 
 def support() -> tuple[bool, str | None]:
     """(supported, reason when not)."""
     if vrr.factory_of(vrr.read_edid()) is None:
         return False, "Only the A8's own screen is supported"
-    if not BACKEND.detect():
-        return False, "Only systemd-boot is supported for now"
-    return True, None
-
-
-def _marker_base() -> str | None:
-    text = BACKEND.read_entry(ENTRY_ID)
-    found = MARKER_RE.match(text.splitlines()[0]) if text else None
-    return found.group(1) if found else None
+    b = backend()
+    if b is None:
+        return False, "No supported boot loader found (systemd-boot, GRUB, Limine, rEFInd, Fedora Atomic)"
+    reason = b.problem()
+    return (False, reason) if reason is not None else (True, None)
 
 
 def base_entry() -> str | None:
-    """The entry ours is made from: the booted one, or (when booted with ours) the one in our marker."""
-    booted = BACKEND.booted()
-    if booted and _conf_id(booted) != ENTRY_ID:
-        return _conf_id(booted)
-    return _marker_base()
-
-
-def _render(base: str) -> str:
-    text = BACKEND.read_entry(base)
-    if text is None:
-        raise ValueError(f"The boot entry {base} was not found")
-    name = vrr.connector()
-    if not name:
-        raise ValueError("No built-in screen found")
-    return render_entry(text, base, name)
+    """The systemd-boot entry ours is made from (None for other backends)."""
+    b = backend()
+    return b.base_entry() if isinstance(b, SystemdBoot) else None
 
 
 def install() -> str | None:
@@ -184,79 +257,42 @@ def install() -> str | None:
     ok, reason = support()
     if not ok:
         return reason
-    base = base_entry()
-    if not base:
-        return "Could not tell which boot entry is running"
-    try:
-        entry = _render(base)
-        edid = vrr.patch(vrr.factory_of(vrr.read_edid()))
-        BACKEND.write_img(cpio_newc({f"usr/lib/firmware/{FIRMWARE}": edid}))
-        BACKEND.write_entry(entry)
-        err = BACKEND.bootctl("set-oneshot", ENTRY_ID)
-    except (ValueError, OSError) as exc:
-        err = str(getattr(exc, "strerror", None) or exc)
-    if err:
-        BACKEND.delete_files()
-        return err
-    return None
+    connector = vrr.connector()
+    if not connector:
+        return "No built-in screen found"
+    edid = vrr.patch(vrr.factory_of(vrr.read_edid()))
+    return backend().install(edid, connector)
 
 
 def status() -> dict:
-    installed = BACKEND.installed()
-    base = base_entry() if installed else None
-    base_text = BACKEND.read_entry(base) if base else None
-    stale = False
-    if installed and base_text is not None:
-        try:
-            stale = BACKEND.read_entry(ENTRY_ID) != _render(base).rstrip()
-        except ValueError:
-            stale = False
-    return {
-        "installed": installed,
-        "base": base,
-        "booted_with": BACKEND.booted() == ENTRY_ID,
-        "is_default": BACKEND.default() == ENTRY_ID,
-        "base_missing": installed and base_text is None,
-        "stale": stale,
-    }
+    b = backend()
+    if b is None or isinstance(b, SteamOS):
+        return {
+            "installed": False,
+            "base": None,
+            "booted_with": False,
+            "is_default": False,
+            "base_missing": False,
+            "stale": False,
+            "loader": None,
+            "experimental": False,
+            "first_boot": "oneshot",
+            "can_default": False,
+            "menu_title": None,
+            "notice": None,
+        }
+    return b.status()
 
 
 def sync(log) -> None:
-    """At plugin start: refresh our entry after a kernel update, keep it as default once a boot with it worked."""
-    st = status()
-    if not st["installed"]:
-        return
-    if st["stale"]:
-        try:
-            BACKEND.write_entry(_render(st["base"]))
-            log.info("VRR boot entry updated from %s", st["base"])
-        except (ValueError, OSError) as exc:
-            log.warning("VRR boot entry not updated: %s", exc)
-    if st["booted_with"]:
-        if vrr.active_range() == vrr.WIDE:
-            if not st["is_default"]:
-                err = BACKEND.bootctl("set-default", ENTRY_ID)
-                if err:
-                    log.warning("VRR boot entry could not be made the default: %s", err)
-                else:
-                    log.info("VRR boot entry is now the default")
-        else:
-            log.warning("Booted with the VRR entry but the range is %s: not making it the default", vrr.active_range())
+    b = backend()
+    if b is not None and not isinstance(b, SteamOS):
+        b.sync(log)
 
 
 def remove() -> str | None:
     """Back to the normal boot entry and delete our files. Idempotent. Returns an error string, None on success."""
-    base = base_entry()
-    if BACKEND.default() == ENTRY_ID:
-        err = BACKEND.bootctl("set-default", "")
-        if err:
-            return err
-    if BACKEND.oneshot() == ENTRY_ID:
-        BACKEND.bootctl("set-oneshot", "")
-    if BACKEND.booted() == ENTRY_ID and base:
-        BACKEND.bootctl("set-oneshot", base)
-    try:
-        BACKEND.delete_files()
-    except OSError as exc:
-        return f"Could not delete the boot files: {exc.strerror or exc}"
-    return None
+    b = backend()
+    if b is None or isinstance(b, SteamOS):
+        return None
+    return b.remove()
