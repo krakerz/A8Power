@@ -9,8 +9,28 @@ import {
   ToggleField,
 } from "@decky/ui";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import { ClawState, deleteGameProfile, GpuSetting, Mode, resetAcProfile, setCpuGpu, setCustom, setMode, setSetting } from "../api";
+import {
+  ClawState,
+  deleteGameProfile,
+  EppValue,
+  GpuSetting,
+  Mode,
+  resetAcProfile,
+  setCpuGpu,
+  setCustom,
+  setEpp,
+  setMode,
+  setSetting,
+} from "../api";
 import { Run, useDebouncedValue } from "../useClawState";
+import { FanSection } from "./FanSection";
+
+const EPP_LABELS: Record<EppValue, string> = {
+  performance: "Performance",
+  balance_performance: "Balance performance",
+  balance_power: "Balance power",
+  power: "Power saving",
+};
 
 const MODES: { id: Mode; label: string }[] = [
   { id: "eco", label: "Eco" },
@@ -171,6 +191,23 @@ export function PowerSection({ state, run }: { state: ClawState; run: Run }) {
             }}
           />
         </PanelSectionRow>
+        {state.epp.supported && state.mode && (
+          <PanelSectionRow>
+            <DropdownItem
+              label="CPU energy preference"
+              description="How eagerly the CPU raises its clocks within the power limit. Saved per mode."
+              rgOptions={[
+                { data: "auto", label: `Auto (${state.epp.auto_value ? EPP_LABELS[state.epp.auto_value] : "follows the mode"})` },
+                ...state.epp.choices.map((c) => ({ data: c, label: EPP_LABELS[c] })),
+              ]}
+              selectedOption={state.epp.overrides[state.mode] ?? "auto"}
+              onChange={(opt) => {
+                const mode = state.mode as Mode;
+                run(() => setEpp(mode, opt.data === "auto" ? null : (opt.data as EppValue)));
+              }}
+            />
+          </PanelSectionRow>
+        )}
         {state.mode === "custom" && (
           <>
             <LimitSlider
@@ -246,6 +283,8 @@ export function PowerSection({ state, run }: { state: ClawState; run: Run }) {
           {state.cpu_gpu.gpu_available && <GpuClock state={state} run={run} />}
         </PanelSection>
       )}
+
+      <FanSection state={state} run={run} />
 
       {((state.ac_profiles && state.ac_online && state.has_ac_profile) || (isGameProfile && game)) && (
         <PanelSection>

@@ -3,7 +3,7 @@ import functools
 import logging
 import threading
 
-from . import battery, controller, cpugpu, info, interlock, ppd, ppt, rgb, ryzenadj, sysio
+from . import battery, bootvrr, controller, cpugpu, epp, fan, info, interlock, ppd, ppt, rgb, ryzenadj, sysio, vrr
 from .settings import Settings, new_profile
 
 MODES = ("eco", "balanced", "performance", "custom")
@@ -17,6 +17,7 @@ FALLBACK = {"pl1": (7, 35), "pl2": (7, 40), "pl3": (7, 48)}
 PL2_RATIO = 1.4
 PL3_RATIO = 1.7
 RESUME_JUMP_S = 10
+FAN_PROFILES = ("default", "quiet", "cool")
 
 
 def _guard(fn):
@@ -49,6 +50,9 @@ class Controller:
         self._expected_ppd: str | None = None
         self._last_ac = battery.ac_online()
         self._last_clocks = sysio.clocks()
+        self._fan_err: str | None = None
+        self._epp_written = False  # an override of ours is in the CPUs, so Auto has to hand the daemon's value back
+        self._epp_logged: str | None = None
 
     # ---- profiles -------------------------------------------------------
     def _profiles(self) -> dict:
@@ -133,6 +137,8 @@ class Controller:
     def _apply(self) -> str | None:
         """Power mode, then CPU/GPU, controller and lights; the first error is reported."""
         errors = [self._apply_power()]
+        if errors[0] is None:
+            errors.append(self._apply_epp())
         prof = self._profile()
         errors += [self._apply_cpugpu(prof), self._apply_controller(prof), self._apply_rgb()]
         return next((e for e in errors if e), None)
@@ -161,6 +167,49 @@ class Controller:
         except OSError as exc:
             return f"Firmware rejected the power limits: {exc}"
         return None
+
+    def _epp_mode(self) -> str | None:
+        """The mode in effect, also when it follows an outside power profile."""
+        return self._profile()["mode"] or MODE_FOR_PPD.get(ppd.get_profile() or "")
+
+    def _epp_overrides(self) -> dict:
+        saved = self.s.get("epp_by_mode")
+        return saved if isinstance(saved, dict) else {}
+
+    def _epp_override(self) -> str | None:
+        value = self._epp_overrides().get(self._epp_mode())
+        return value if value in epp.CHOICES else None
+
+    def _apply_epp(self) -> str | None:
+        """Write the mode's EPP override; Auto after an override hands the daemon's value back once."""
+        if not epp.support()[0]:
+            return None
+        value = self._epp_override()
+        if value is None:
+            if not self._epp_written:
+                return None
+            value = epp.PPD_EPP.get(ppd.get_profile() or "")
+            if value is None:
+                return None
+        try:
+            epp.write(value)
+        except OSError as exc:
+            return str(exc)
+        self._epp_written = self._epp_override() is not None
+        self._epp_logged = None
+        return None
+
+    def _sync_epp(self) -> None:
+        """The daemon rewrites EPP on profile switches, resume and AC changes: put the override back."""
+        value = self._epp_override()
+        if value is None or not epp.support()[0] or epp.current() == value:
+            return
+        err = self._apply_epp()
+        if err and err != self._epp_logged:
+            self.log.warning("EPP re-apply: %s", err)
+            self._epp_logged = err
+        elif not err:
+            self.log.info("EPP override %s re-applied", value)
 
     @staticmethod
     def _cg(prof: dict) -> dict:
@@ -364,7 +413,7 @@ class Controller:
     def startup(self) -> None:
         with self.lock:
             self._finish_full_once()
-            for name, step in (("power", self._apply), ("battery", self._apply_battery)):
+            for name, step in (("power", self._apply), ("battery", self._apply_battery), ("fan", self._apply_fan), ("vrr", self._sync_vrr)):
                 try:
                     err = step()
                 except Exception:
@@ -408,7 +457,7 @@ class Controller:
             before = self._resolve(self._last_ac)["mode"]
             self._last_ac = ac
             self.log.info("re-applying after %s", "resume" if resumed else "AC change")
-            for step in (self._apply, self._apply_battery):
+            for step in (self._apply, self._apply_battery, self._apply_fan):
                 err = step()
                 if err:
                     self.log.warning("re-apply: %s", err)
@@ -424,6 +473,110 @@ class Controller:
                 err = step()
                 if err:
                     self.log.warning("%s re-apply: %s", name, err)
+            err = self._apply_fan()
+            if err and err != self._fan_err:
+                self.log.warning("fan re-apply: %s", err)
+            self._fan_err = err
+        self._sync_epp()
+
+    # ---- VRR range ------------------------------------------------------
+    def _sync_vrr(self) -> None:
+        bootvrr.sync(self.log)
+
+    # ---- fan ------------------------------------------------------------
+    def _fan_factory(self) -> dict:
+        """Raw factory tables: the snapshot when one was taken, else the known A8 values."""
+        snap = self.s.get("fan_factory")
+        return snap if fan.sane(snap) else fan.FACTORY_RAW
+
+    def _fan_dir(self) -> str | None:
+        return fan.find()
+
+    def _apply_fan(self) -> str | None:
+        """Quiet/cool: keep the curve in the EC (rewritten only on mismatch). Default: restore factory once, then hands off."""
+        directory = self._fan_dir()
+        if directory is None:
+            return None
+        custom = self._fan_profile() != "default"
+        if not custom and self.s.get("fan_factory") is not None and not self.s.get("fan_applied"):
+            return None
+        try:
+            current = fan.read_tables(directory)
+            if self.s.get("fan_factory") is None and not self.s.get("fan_applied") and fan.sane(current):
+                self.s.set(fan_factory=current)  # nothing of ours is in the EC yet: these are the factory tables
+                self.log.info("fan factory tables saved")
+            if custom:
+                curve = fan.validate(self._fan_active_curve())
+                if isinstance(curve, str):
+                    return f"Saved fan curve is invalid: {curve}"
+                wanted, verb = fan.tables_for(current, curve), "applied"
+            else:
+                if not self.s.get("fan_applied"):
+                    return None
+                wanted, verb = fan.factory_tables(current, self._fan_factory()), "restored"
+            names = fan.differing(current, wanted)
+            if custom and not self.s.get("fan_applied"):
+                self.s.set(fan_applied=True)  # before the write: a failure half-way must still be undone
+            if names:
+                fan.write_tables(directory, wanted, names)
+                self.log.info("fan curve %s (%s)", verb, ", ".join(names))
+            if not custom:
+                self.s.set(fan_applied=False)
+        except OSError as exc:
+            return f"Could not set the fan curve: {exc}"
+        return None
+
+    def shutdown(self) -> None:
+        """Plugin unload: never leave a preset curve or an EPP override behind."""
+        with self.lock:
+            try:
+                if self._epp_written and (value := epp.PPD_EPP.get(ppd.get_profile() or "")):
+                    epp.write(value)
+                    self._epp_written = False
+            except Exception:
+                self.log.exception("EPP restore on unload failed")
+            try:
+                if self.s.get("fan_applied") and (directory := self._fan_dir()):
+                    current = fan.read_tables(directory)
+                    wanted = fan.factory_tables(current, self._fan_factory())
+                    names = fan.differing(current, wanted)
+                    fan.write_tables(directory, wanted, names)
+                    if names:
+                        self.log.info("fan curve restored (%s)", ", ".join(names))
+            except Exception:
+                self.log.exception("fan restore on unload failed")
+
+    def _fan_profile(self) -> str:
+        profile = self.s.get("fan_profile")
+        return profile if profile in FAN_PROFILES else "default"
+
+    def _fan_active_curve(self) -> dict:
+        return fan.presets(fan.curve_of(self._fan_factory()))[self._fan_profile()]
+
+    def _fan_state(self) -> dict:
+        factory = fan.curve_of(self._fan_factory())
+        out = {
+            "available": False,
+            "reason": None,
+            "profile": self._fan_profile(),
+            "active_curve": self._fan_active_curve(),
+            "factory": factory,
+            "presets": fan.presets(factory),
+            "live": {"cpu_temp": None, "duty_pct": None, "rpm": [None, None]},
+        }
+        directory = self._fan_dir()
+        if directory is None:
+            out["reason"] = "Fan control is not available on this device"
+            return out
+        try:
+            out["live"] = fan.live(directory)
+            out["available"] = True
+        except OSError as exc:
+            out["reason"] = f"Could not read the fan: {exc}"
+        return out
+
+    def _fan_unavailable(self) -> str | None:
+        return self._fan_state()["reason"]
 
     # ---- state ----------------------------------------------------------
     def _ryzenadj_info(self) -> dict:
@@ -501,6 +654,18 @@ class Controller:
             "computed": self._rgb_auto_color(mode, live) if mode != "static" else None,
         }
 
+    def _epp_state(self, mode: str | None) -> dict:
+        supported, reason = epp.support()
+        overrides = self._epp_overrides()
+        return {
+            "supported": supported,
+            "reason": reason,
+            "current": epp.current() if supported else None,
+            "overrides": {m: overrides.get(m) for m in MODES},
+            "choices": list(epp.CHOICES),
+            "auto_value": epp.PPD_EPP.get(PPD_FOR_MODE.get(mode or "", "")),
+        }
+
     def _state(self) -> dict:
         prof = self._profile()
         profiles = self._profiles()
@@ -517,7 +682,7 @@ class Controller:
             "mode_saved": prof["mode"] is not None,
             "ppd": current_ppd,
             "platform_profile": sysio.read(info.PLATFORM_PROFILE),
-            "epp": sysio.read(info.EPP),
+            "epp": self._epp_state(mode),
             "ppt": ppt.read(),
             "custom": prof["custom"],
             "targets": self._targets("custom", prof["custom"]),
@@ -530,6 +695,8 @@ class Controller:
             "cpu_gpu": self._cpu_gpu_state(prof),
             "controller": self._controller_state(prof),
             "rgb": self._rgb_state(),
+            "fan": self._fan_state(),
+            "vrr": vrr.state(*bootvrr.support(), bootvrr.status()),
             "allow_40w": self.s.get("allow_40w"),
             "locked_by": self._locked_by(),
             "notice": self.notice,
@@ -574,6 +741,19 @@ class Controller:
         self.s.save()
         self.notice = None
         return self._apply()
+
+    @_guard
+    def set_epp(self, mode: str, value: str | None):
+        """CPU energy preference override for one mode; None = Auto (follows the mode)."""
+        if mode not in MODES:
+            return f"Unknown mode {mode}"
+        if value is not None and value not in epp.CHOICES:
+            return f"Unknown energy preference {value}"
+        supported, reason = epp.support()
+        if not supported:
+            return reason
+        self.s.set(epp_by_mode={**self._epp_overrides(), mode: value})
+        return self._apply_epp() if mode == self._epp_mode() else None
 
     @_guard
     def set_custom(self, pl1: int, pl2: int | None = None, pl3: int | None = None):
@@ -681,6 +861,39 @@ class Controller:
             return "Blend must be true or false"
         self.s.set(rgb_blend=on)
         return self._apply_rgb()
+
+    @_guard
+    def set_vrr_boot(self, on: bool):
+        """Boot-time 30-120 Hz VRR range: on writes the boot entry (used from the next boot), off removes it."""
+        if not isinstance(on, bool):
+            return "VRR must be true or false"
+        err = bootvrr.install() if on else bootvrr.remove()
+        if err:
+            self.log.warning("VRR boot %s failed: %s", "install" if on else "remove", err)
+            return err
+        self.log.info("VRR boot entry %s", "installed, active from the next restart" if on else "removed")
+        return None
+
+    def uninstall(self) -> None:
+        """Plugin removal: take the boot entry out again."""
+        err = bootvrr.remove()
+        if err:
+            self.log.warning("VRR boot entry not removed: %s", err)
+
+    # ---- fan setters ----------------------------------------------------
+    def _set_fan(self, profile: str) -> str | None:
+        reason = self._fan_unavailable()
+        if reason:
+            return reason
+        self.s.set(fan_profile=profile)
+        return self._apply_fan()
+
+    @_guard
+    def set_fan_profile(self, name: str):
+        """default (firmware curve) | quiet | cool (preset curves)."""
+        if name not in FAN_PROFILES:
+            return f"Unknown fan profile {name}"
+        return self._set_fan(name)
 
     @_guard
     def set_rumble(self, left: int | None, right: int | None):

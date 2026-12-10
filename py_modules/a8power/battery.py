@@ -2,7 +2,7 @@ from . import sysio
 
 BAT = "/sys/class/power_supply/BAT1"
 AC = "/sys/class/power_supply/ADP1/online"
-MIN_END = 70
+MIN_END = 80
 
 
 def ac_online() -> bool | None:
@@ -38,6 +38,11 @@ def set_limit(end: int) -> None:
 
 def _uint(name: str) -> int | None:
     return sysio.read_int(f"{BAT}/{name}")
+
+
+def _mah(name: str) -> int | None:
+    val = _uint(name)
+    return None if val is None else val // 1000
 
 
 def health() -> dict:
@@ -76,6 +81,9 @@ def health() -> dict:
     temp = _uint("temp")
     return {
         "health_pct": round(full / design * 100, 1) if full and design else None,
+        "charge_now_mah": _mah("charge_now"),
+        "charge_full_mah": _mah("charge_full"),
+        "charge_design_mah": _mah("charge_full_design"),
         "capacity": capacity(),
         "status": status,
         "watts": None if watts is None else round(watts, 2),

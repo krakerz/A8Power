@@ -26,6 +26,9 @@ export interface BatteryState {
   saved_limit: number | null;
   full_once_pending: boolean;
   health_pct: number | null;
+  charge_now_mah: number | null;
+  charge_full_mah: number | null;
+  charge_design_mah: number | null;
   capacity: number | null;
   status: string | null;
   watts: number | null;
@@ -105,9 +108,41 @@ export interface RgbState {
   computed: [number, number, number] | null; // colour for `live` in the current mode; null in static mode
 }
 
+export type FanProfile = "default" | "quiet" | "cool";
+
+export interface FanCurve {
+  temps: number[]; // 6 thresholds in °C, strictly ascending, 30 to 95
+  duty: number[]; // 7 fan speeds in %, non-decreasing: duty[0] below temps[0], duty[i] from temps[i - 1] up
+}
+
+export interface FanState {
+  available: boolean;
+  reason: string | null; // why it is unavailable
+  profile: FanProfile;
+  active_curve: FanCurve; // the curve of the selected profile
+  factory: FanCurve; // the firmware curve
+  presets: Record<"default" | "quiet" | "cool", FanCurve>;
+  live: { cpu_temp: number | null; duty_pct: number | null; rpm: [number | null, number | null] };
+}
+
+export interface VrrState {
+  supported: boolean;
+  reason: string | null; // why it is not supported
+  installed: boolean; // the boot entry is written
+  pending: boolean; // written, but this boot did not use it yet (restart needed)
+  booted_with: boolean; // this boot came from the VRR boot entry
+  is_default: boolean; // the VRR entry is now the default boot entry
+  active: boolean; // the driver runs the 30-120 Hz range right now
+  range: [number, number] | null; // the driver's active VRR range, when known
+  base_missing: boolean; // the boot entry it was made from is gone
+  panel: string | null;
+}
+
 export interface Info {
   cpu_temp: number | null;
   gpu_temp: number | null;
+  cpu_power: number | null; // W, CPU cores only (RAPL); null on the first read
+  cpu_clock_mhz: [number, number] | null; // [average, highest]
   gpu_power: number | null;
   gpu_clock_mhz: number | null;
   fans: number[];
@@ -118,12 +153,23 @@ export interface Info {
   epp: string | null;
 }
 
+export type EppValue = "performance" | "balance_performance" | "balance_power" | "power";
+
+export interface EppState {
+  supported: boolean;
+  reason: string | null; // why it is unavailable
+  current: string | null; // what the CPU has now
+  overrides: Record<Mode, EppValue | null>; // per mode, null = Auto
+  choices: EppValue[];
+  auto_value: EppValue | null; // what the power profile of the selected mode sets
+}
+
 export interface ClawState {
   mode: Mode | null;
   mode_saved: boolean;
   ppd: string | null;
   platform_profile: string | null;
-  epp: string | null;
+  epp: EppState;
   ppt: Record<"pl1" | "pl2" | "pl3", PptRange> | null;
   custom: { pl1: number; pl2: number | null; pl3: number | null };
   targets: { pl1: number; pl2: number; pl3: number };
@@ -136,6 +182,8 @@ export interface ClawState {
   cpu_gpu: CpuGpuState;
   controller: ControllerState;
   rgb: RgbState;
+  fan: FanState;
+  vrr: VrrState;
   allow_40w: boolean;
   locked_by: string | null;
   notice: string | null;
@@ -153,6 +201,7 @@ export type StateReply = ({ ok: true } & ClawState) | { ok: false; error: string
 
 export const getState = callable<[], StateReply>("get_state");
 export const setMode = callable<[mode: Mode], Reply>("set_mode");
+export const setEpp = callable<[mode: Mode, value: EppValue | null], Reply>("set_epp");
 export const setCustom = callable<[pl1: number, pl2?: number | null, pl3?: number | null], Reply>("set_custom");
 export const setSetting = callable<[key: string, value: unknown], Reply>("set_setting");
 export const setCpuGpu = callable<[key: "cpu_boost" | "smt" | "gpu", value: boolean | null | GpuSetting], Reply>(
@@ -164,6 +213,8 @@ export const setRgb = callable<[values: Partial<RgbValues>], Reply>("set_rgb");
 export const setRgbMode = callable<[mode: RgbMode], Reply>("set_rgb_mode");
 export const setRgbPoints = callable<[mode: "battery" | "power", points: RgbPoint[]], Reply>("set_rgb_points");
 export const setRgbBlend = callable<[on: boolean], Reply>("set_rgb_blend");
+export const setFanProfile = callable<[name: FanProfile], Reply>("set_fan_profile");
+export const setVrrBoot = callable<[on: boolean], Reply>("set_vrr_boot");
 export const getInfo = callable<[], ({ ok: true } & Info) | { ok: false; error: string }>("get_info");
 export const setActiveGame = callable<
   [appid: string | null, name?: string | null],

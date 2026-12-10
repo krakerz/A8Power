@@ -43,7 +43,18 @@ class Plugin:
     async def _unload(self):
         if self._task:
             self._task.cancel()
+        if hasattr(self, "controller"):
+            await asyncio.to_thread(self.controller.shutdown)
         decky.logger.info("A8Power unloaded")
+
+    async def _uninstall(self):
+        # Decky calls this on plugin removal (not on _unload); the controller may not exist if _main failed.
+        if hasattr(self, "controller"):
+            await asyncio.to_thread(self.controller.uninstall)
+        else:
+            from a8power import bootvrr
+
+            await asyncio.to_thread(bootvrr.remove)
 
     async def get_version(self):
         return decky.DECKY_PLUGIN_VERSION
@@ -53,6 +64,9 @@ class Plugin:
 
     async def set_mode(self, mode: str):
         return await asyncio.to_thread(self.controller.set_mode, mode)
+
+    async def set_epp(self, mode: str, value: str | None):
+        return await asyncio.to_thread(self.controller.set_epp, mode, value)
 
     async def set_custom(self, pl1: int, pl2: int | None = None, pl3: int | None = None):
         return await asyncio.to_thread(self.controller.set_custom, pl1, pl2, pl3)
@@ -80,6 +94,12 @@ class Plugin:
 
     async def set_rgb_blend(self, on: bool):
         return await asyncio.to_thread(self.controller.set_rgb_blend, on)
+
+    async def set_fan_profile(self, name: str):
+        return await asyncio.to_thread(self.controller.set_fan_profile, name)
+
+    async def set_vrr_boot(self, on: bool):
+        return await asyncio.to_thread(self.controller.set_vrr_boot, on)
 
     async def get_info(self):
         return await asyncio.to_thread(self.controller.get_info)

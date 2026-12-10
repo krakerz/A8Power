@@ -9,8 +9,8 @@ import {
 import { cancelFullOnce, chargeFullOnce, ClawState, setChargeLimit } from "../api";
 import { Run } from "../useClawState";
 
-// 70–100 % in 5 % steps; 100 = no limit.
-const LIMITS = [100, 95, 90, 85, 80, 75, 70];
+// 80–100 % in 5 % steps; 100 = no limit.
+const LIMITS = [100, 95, 90, 85, 80];
 
 function limitOptions(current: number): SingleDropdownOption[] {
   const values = LIMITS.includes(current) ? LIMITS : [...LIMITS, current].sort((x, y) => y - x);
@@ -31,9 +31,16 @@ export function BatterySection({ state, run }: { state: ClawState; run: Run }) {
   const remaining = formatDuration(b.seconds_remaining);
   const rows: [string, string][] = [];
   if (b.health_pct !== null) rows.push(["Health", `${b.health_pct} %`]);
+  if (b.capacity !== null) rows.push(["Level", `${b.capacity} %`]);
+  if (b.charge_now_mah !== null && b.charge_full_mah !== null) {
+    rows.push(["Charge", `${b.charge_now_mah} / ${b.charge_full_mah} mAh`]);
+  }
+  if (b.charge_design_mah !== null) {
+    rows.push(["Design capacity", `${b.charge_design_mah} mAh`]);
+  }
   if (b.watts !== null) rows.push(["Power", `${b.watts > 0 ? "+" : ""}${b.watts} W`]);
   if (b.voltage !== null) rows.push(["Voltage", `${b.voltage} V`]);
-  if (b.status) rows.push(["Status", b.capacity !== null ? `${b.status} (${b.capacity} %)` : b.status]);
+  if (b.status) rows.push(["Status", b.status]);
   if (remaining) rows.push([b.status === "Charging" ? "Time to full" : "Time left", remaining]);
   if (b.cycles !== null) rows.push(["Cycles", String(b.cycles)]);
   if (b.temp_c !== null) rows.push(["Temperature", `${b.temp_c} °C`]);
@@ -66,8 +73,18 @@ export function BatterySection({ state, run }: { state: ClawState; run: Run }) {
         <PanelSection title="Health">
           {rows.map(([k, v]) => (
             <PanelSectionRow key={k}>
-              <Field label={k} padding="compact" childrenContainerWidth="min">
-                {v}
+              <Field label={k} childrenContainerWidth="min">
+                <span
+                  style={{
+                    display: "inline-block",
+                    maxWidth: 160,
+                    textAlign: "right",
+                    whiteSpace: "normal",
+                    overflowWrap: "anywhere",
+                  }}
+                >
+                  {v}
+                </span>
               </Field>
             </PanelSectionRow>
           ))}
