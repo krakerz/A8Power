@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.3.0] — 2026-12-10
+
+### Added
+- Fan profiles (Default, Quiet, Cool).
+- CPU energy preference per power mode (Performance to Power saving), or Auto.
+- Battery charge in mAh (now, full and design).
+- VRR from 30 Hz instead of 48 Hz on the A8's screen, applied from the next restart.
+- CPU power and CPU clock in the Information tab.
+
+### Changed
+- Charge limit choices now range from 80 % to 100 %.
+- The Information tab's GPU power row is now labelled Package power.
+
 ## [0.2.0] — 2026-12-09
 
 ### Added

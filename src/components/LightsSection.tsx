@@ -458,11 +458,22 @@ export function LightsSection({ state, run }: { state: ClawState; run: Run }) {
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
+                  gap: 8,
                   width: "100%",
+                  minWidth: 0,
                 }}
               >
-                <span>Custom colour</span>
-                {customOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                <span
+                  style={{
+                    minWidth: 0,
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  Custom colour
+                </span>
+                {customOpen ? <ChevronUp size={18} style={{ flexShrink: 0 }} /> : <ChevronDown size={18} style={{ flexShrink: 0 }} />}
               </div>
             </ButtonItem>
           </PanelSectionRow>
@@ -496,15 +507,16 @@ export function LightsSection({ state, run }: { state: ClawState; run: Run }) {
       ) : (
         <>
           <PanelSectionRow>
-            <Field label={`Now ${liveText}`} padding="compact" childrenContainerWidth="min">
-              {rgb.computed ? (
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <span style={{ opacity: 0.7 }}>→</span>
-                  <ColorSwatch color={rgb.computed} maxColor={maxColor} size={18} />
-                </div>
-              ) : (
-                <span style={{ opacity: 0.5 }}>—</span>
-              )}
+            <Field label="Now" childrenContainerWidth="min">
+              <div style={{ display: "flex", alignItems: "center", gap: 8, whiteSpace: "nowrap" }}>
+                <span>{liveText}</span>
+                {rgb.computed && (
+                  <>
+                    <span style={{ opacity: 0.7 }}>→</span>
+                    <ColorSwatch color={rgb.computed} maxColor={maxColor} size={18} />
+                  </>
+                )}
+              </div>
             </Field>
           </PanelSectionRow>
 
@@ -516,10 +528,19 @@ export function LightsSection({ state, run }: { state: ClawState; run: Run }) {
                     display: "flex",
                     justifyContent: "space-between",
                     alignItems: "center",
+                    gap: 8,
                     width: "100%",
+                    minWidth: 0,
                   }}
                 >
-                  <span>
+                  <span
+                    style={{
+                      minWidth: 0,
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
                     From {pt.at} {unit}
                   </span>
                   <ColorSwatch color={pt.color} maxColor={maxColor} size={18} />

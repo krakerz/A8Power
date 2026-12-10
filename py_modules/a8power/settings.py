@@ -38,6 +38,10 @@ DEFAULTS = {
     "rgb_mode": "static",  # static | battery | power: the last two take the colour from rgb_points
     "rgb_points": DEFAULT_POINTS,  # {"battery": [{at, color}], "power": [...]}, sorted by at
     "rgb_blend": False,  # interpolate between points instead of stepping
+    "fan_profile": "default",  # default = firmware factory curve; quiet | cool = preset curve (unknown names, e.g. a retired "custom", read as default)
+    "epp_by_mode": {"eco": None, "balanced": None, "performance": None, "custom": None},  # CPU energy preference override per TDP mode; None = follows the mode
+    "fan_factory": None,  # raw snapshot {fan1, fan2, temp1, temp2} of the factory tables, taken in default profile
+    "fan_applied": False,  # A8Power wrote tables that are not the factory ones, so default must restore them
 }
 
 

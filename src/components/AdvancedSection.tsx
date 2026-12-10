@@ -9,7 +9,7 @@ import {
   SingleDropdownOption,
   ToggleField,
 } from "@decky/ui";
-import { ClawState, installRyzenadj, removeRyzenadj, setSetting } from "../api";
+import { ClawState, installRyzenadj, removeRyzenadj, setSetting, setVrrBoot } from "../api";
 import { Run } from "../useClawState";
 
 const BACKEND_OPTIONS: SingleDropdownOption[] = [
@@ -56,6 +56,22 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
     ? `Locked: ${rgbOwner} is managing the lights`
     : "Turn off if another plugin (e.g. HueSync) controls the joystick lights";
 
+  const vrr = state.vrr;
+  const vrrState = vrr.base_missing
+    ? "Its base boot entry is gone (kernel removed?): turn it off and on again."
+    : vrr.pending
+      ? "Restart to use it. The first restart tries it once; if that fails, the next one boots normally."
+      : vrr.booted_with && !vrr.active
+        ? "Booted with it, but the driver kept 48 Hz: turn it off."
+        : vrr.installed
+          ? "Active. Pick the normal entry in the boot menu to start without it."
+          : "Adds a boot entry with a corrected screen description; takes effect after a restart.";
+  const vrrDesc = vrr.supported
+    ? "Lets VRR go down to 30 Hz instead of 48 so games under 48 fps don't judder. " +
+      vrrState +
+      " 30 Hz is below MSI's official floor: if the screen flickers in low-fps scenes, turn it off."
+    : (vrr.reason ?? "Not supported on this screen");
+
   return (
     <>
       <PanelSection title="TDP Settings">
@@ -89,6 +105,23 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
             onChange={(v) => run(() => setSetting("rgb_control", v))}
           />
         </PanelSectionRow>
+      </PanelSection>
+
+      <PanelSection title="Display">
+        <PanelSectionRow>
+          <ToggleField
+            label="VRR from 30 Hz"
+            description={vrrDesc}
+            checked={vrr.installed}
+            disabled={!vrr.supported}
+            onChange={(v) => run(() => setVrrBoot(v))}
+          />
+        </PanelSectionRow>
+        {vrr.supported && vrr.range && (
+          <PanelSectionRow>
+            <Field description={`Active range: ${vrr.range[0]}\u2013${vrr.range[1]} Hz`} />
+          </PanelSectionRow>
+        )}
       </PanelSection>
 
       <PanelSection title="ryzenadj">

@@ -7,6 +7,11 @@ from . import sysio
 HWMON = "/sys/class/hwmon"
 PLATFORM_PROFILE = "/sys/firmware/acpi/platform_profile"
 EPP = "/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference"
+CPU_DIR = "/sys/devices/system/cpu"
+# RAPL "core" domain (root-only): CPU cores without the GPU; the counter wraps at max_energy_range_uj.
+RAPL_CORE = "/sys/class/powercap/intel-rapl:0:0"
+_CPU = re.compile(r"cpu\d+$")
+_rapl_last: tuple[float, int] | None = None  # (monotonic s, energy µJ) of the previous read
 _FAN = re.compile(r"fan\d+_input$")
 _TEMP = re.compile(r"temp\d+_input$")
 
@@ -43,10 +48,39 @@ def power(chips: dict[str, str] | None = None) -> float | None:
     return None
 
 
+def cpu_power() -> float | None:
+    """CPU core power in W, averaged since the previous call; None on the first call or without RAPL."""
+    global _rapl_last
+    energy = sysio.read_int(f"{RAPL_CORE}/energy_uj")
+    if energy is None:
+        return None
+    now = sysio.clocks()[0]
+    last, _rapl_last = _rapl_last, (now, energy)
+    if last is None or now - last[0] < 0.2:
+        return None
+    delta = energy - last[1]
+    if delta < 0:
+        delta += sysio.read_int(f"{RAPL_CORE}/max_energy_range_uj") or 0
+    return round(delta / 1e6 / (now - last[0]), 1) if delta >= 0 else None
+
+
+def cpu_clocks() -> tuple[int, int] | None:
+    """(average, highest) current core clock in MHz over the online CPUs."""
+    khz = [
+        v
+        for v in (sysio.read_int(f"{CPU_DIR}/{c}/cpufreq/scaling_cur_freq") for c in sysio.listdir(CPU_DIR) if _CPU.match(c))
+        if v
+    ]
+    return (round(sum(khz) / len(khz) / 1000), round(max(khz) / 1000)) if khz else None
+
+
 def get_info() -> dict:
     chips = _chips()
     cpu, gpu = chips.get("k10temp"), chips.get("amdgpu")
+    clocks = cpu_clocks()
     return {
+        "cpu_power": cpu_power(),
+        "cpu_clock_mhz": list(clocks) if clocks else None,
         "cpu_temp": _scaled(f"{cpu}/temp1_input" if cpu else None, 1000),
         "gpu_temp": _scaled(f"{gpu}/temp1_input" if gpu else None, 1000),
         "gpu_power": power(chips),

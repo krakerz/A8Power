@@ -21,6 +21,14 @@ def read(path: str) -> str | None:
         return None
 
 
+def read_bytes(path: str) -> bytes:
+    """Raw file contents, b"" when unreadable (e.g. a connector's EDID)."""
+    try:
+        return _p(path).read_bytes()
+    except OSError:
+        return b""
+
+
 def read_int(path: str) -> int | None:
     raw = read(path)
     try:
@@ -32,6 +40,21 @@ def read_int(path: str) -> int | None:
 def write(path: str, value: str | int) -> None:
     """Raises OSError (e.g. EINVAL) to the caller."""
     _p(path).write_text(str(value))
+
+
+def write_bytes(path: str, data: bytes) -> None:
+    """Raises OSError to the caller."""
+    _p(path).write_bytes(data)
+
+
+def rename(src: str, dst: str) -> None:
+    """Atomic replace. Raises OSError to the caller."""
+    os.replace(_p(src), _p(dst))
+
+
+def remove(path: str) -> None:
+    """Delete a file; fine when it is already gone. Raises OSError otherwise."""
+    _p(path).unlink(missing_ok=True)
 
 
 def exists(path: str) -> bool:
@@ -70,3 +93,17 @@ def download(url: str, timeout: float = 60) -> bytes:
 def clocks() -> tuple[float, float]:
     """(monotonic, boottime): they drift apart by the time spent suspended."""
     return time.monotonic(), time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def glob(pattern: str) -> list[str]:
+    """Absolute (device-side) paths matching a pattern, sorted."""
+    return sorted("/" + str(p.relative_to(ROOT)) for p in ROOT.glob(pattern.lstrip("/")))
+
+
+def wmi_call(path: str, payload: bytes) -> bytes:
+    """One msi-wmi-platform debugfs call: write 32 bytes, then read the 32-byte answer. Raises OSError."""
+    target = _p(path)
+    with open(target, "wb", buffering=0) as fh:
+        fh.write(payload.ljust(32, b"\0")[:32])
+    with open(target, "rb") as fh:
+        return fh.read(32)

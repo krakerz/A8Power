@@ -14,15 +14,19 @@ TDP, CPU and GPU control stay locked while another TDP tool (SimpleDeckyTDP, Pow
 
 - Four power modes: Eco and Balanced use the power profile only, Performance writes the MSI stock limits (28/40/48 W), Custom sets TDP from 7 to 35 W with optional separate slow and fast limits
 - CPU boost and SMT toggles, and a GPU clock range (min and max, or Auto); they are part of the profile and locked like TDP while another tool is active
+- CPU energy preference override per power mode (needs the amd-pstate driver in active mode); the daemon's value is handed back on Auto or when the plugin stops
 - Controller rumble strength per profile, and remapping of the M1 and M2 back buttons (with a restore option)
 - Joystick RGB lights (colour, effect, brightness, speed), off by default and never touched unless you turn it on; left alone while HueSync is active
+- Light modes that colour the rings by battery level or power draw, with editable colour points
+- Fan profiles (Default, Quiet, Cool); the factory curve is restored when you pick Default or the plugin stops
+- Optional VRR from 30 Hz instead of 48 Hz for the A8's own screen (systemd-boot only): takes effect after a restart, and the next boot is a one-time test that falls back to the normal entry if it fails; `bin/vrr-undo.sh` removes it by hand
 - Information tab: CPU, GPU, SSD and Wi-Fi temperatures, fan speeds, GPU power and clock
 - Optional separate profile for when the charger is plugged in, switched automatically on plug and unplug (also per game)
 - Per-game profiles with a default profile, applied when a game starts and restored when it exits
 - Re-applies your settings after boot, resume and AC plug changes; follows power profile changes made elsewhere
 - Optional `ryzenadj` backend, downloaded from its upstream release only when you confirm (not bundled, off by default)
-- Battery charge limit with presets and a one-time full charge
-- Battery health summary: capacity vs. design, power draw, voltage, status, time remaining, cycles and temperature when the battery reports them
+- Battery charge limit (80–100 %) and a one-time full charge
+- Battery health summary: charge in mAh, capacity vs. design, power draw, voltage, status, time remaining, cycles and temperature when the battery reports them
 
 ## Dependencies
 

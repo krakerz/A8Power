@@ -5,6 +5,13 @@ import { ClawState, getInfo, Info } from "../api";
 
 const INFO_POLL_MS = 2000;
 
+const EPP_LABELS: Record<string, string> = {
+  performance: "Performance",
+  balance_performance: "Balance perf.",
+  balance_power: "Balance power",
+  power: "Power saving",
+};
+
 function InfoRows({ title, rows }: { title: string; rows: [string, string][] }) {
   if (rows.length === 0) return null;
   return (
@@ -12,7 +19,10 @@ function InfoRows({ title, rows }: { title: string; rows: [string, string][] }) 
       {rows.map(([label, value]) => (
         <PanelSectionRow key={label}>
           <Field label={label} childrenContainerWidth="min">
-            {value}
+            {/* a long value wraps inside the row instead of running past the panel edge */}
+            <span style={{ display: "block", maxWidth: "14em", textAlign: "right", overflowWrap: "anywhere" }}>
+              {value}
+            </span>
           </Field>
         </PanelSectionRow>
       ))}
@@ -66,8 +76,12 @@ export function InfoSection({ state }: { state: ClawState }) {
   });
 
   const powerClocks: [string, string][] = [];
-  if (info.gpu_power !== null) powerClocks.push(["GPU power", `${info.gpu_power} W`]);
+  if (info.cpu_power !== null) powerClocks.push(["CPU power", `${info.cpu_power} W`]);
+  if (info.cpu_clock_mhz !== null) {
+    powerClocks.push(["CPU clock", `${info.cpu_clock_mhz[0]} / ${info.cpu_clock_mhz[1]} MHz`]);
+  }
   if (info.gpu_clock_mhz !== null) powerClocks.push(["GPU clock", `${info.gpu_clock_mhz} MHz`]);
+  if (info.gpu_power !== null) powerClocks.push(["Package power", `${info.gpu_power} W`]);
   if (state.battery.watts !== null) {
     const w = state.battery.watts;
     powerClocks.push(["Battery", `${w > 0 ? "+" : ""}${w} W`]);
@@ -77,7 +91,7 @@ export function InfoSection({ state }: { state: ClawState }) {
 
   const system: [string, string][] = [];
   if (info.platform_profile !== null) system.push(["Platform profile", info.platform_profile]);
-  if (info.epp !== null) system.push(["EPP", info.epp]);
+  if (info.epp !== null) system.push(["EPP", EPP_LABELS[info.epp] ?? info.epp]);
 
   const hasAny = temps.length + powerClocks.length + fans.length + system.length > 0;
 
