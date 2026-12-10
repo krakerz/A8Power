@@ -1,4 +1,4 @@
-"""Gamepad rumble strength and M1/M2 back-button remaps (hid_msi sysfs, see NOTES).
+"""Gamepad rumble strength and M1/M2 back-button remaps (hid-msi sysfs, see NOTES).
 
 gamepad_mode, mkeys_function and reset are never written: InputPlumber owns the controller.
 """
@@ -6,7 +6,7 @@ gamepad_mode, mkeys_function and reset are never written: InputPlumber owns the 
 from . import sysio
 
 HID = "/sys/bus/hid/devices"
-DRIVER = "hid_msi"
+DRIVER = "hid-msi"
 BUTTONS = ("m1", "m2")
 DEFAULT_RUMBLE = 100  # the driver's stock value for both motors
 
@@ -14,7 +14,7 @@ DEFAULT_RUMBLE = 100  # the driver's stock value for both motors
 def device() -> str | None:
     for name in sysio.listdir(HID):
         path = f"{HID}/{name}"
-        if sysio.link_name(f"{path}/driver") == DRIVER and sysio.exists(f"{path}/gamepad_mode"):
+        if (sysio.link_name(f"{path}/driver") or "").replace("_", "-") == DRIVER and sysio.exists(f"{path}/gamepad_mode"):
             return path
     return None
 

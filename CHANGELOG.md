@@ -14,6 +14,7 @@
 - Remapping of the M1 and M2 back buttons, with a restore option.
 - Joystick RGB lights (colour, effect, brightness, speed), optional and off by default, locked while HueSync is active.
 - Information tab with temperatures, fan speeds and power.
+- Light modes that colour the joystick rings by battery level or power draw, with adjustable colour points.
 
 ### Changed
 - Custom mode scales the boost limits smoothly with the TDP when advanced limits are off.

@@ -27,7 +27,7 @@ def pad(dev):
         ("reset", ""),
     ):
         dev.put(f"{HID}/{attr}", val)
-    drv = dev.root / "sys/bus/hid/drivers/hid_msi"
+    drv = dev.root / "sys/bus/hid/drivers/hid-msi"
     drv.mkdir(parents=True)
     os.symlink(drv, dev.root / HID / "driver")
     # another HID device with another driver and no gamepad_mode
@@ -119,6 +119,15 @@ def test_controller_unavailable(dev, ctl):
     assert not ctl.set_rumble(1, 1)["ok"]
     assert not ctl.set_button("m1", "KEY_A")["ok"]
     assert ctl.get_state()["controller"]["available"] is False
+
+
+def test_driver_name_accepts_underscore_spelling(pad, ctl):
+    drv = pad.root / "sys/bus/hid/drivers/hid_msi"
+    drv.mkdir(parents=True)
+    link = pad.root / HID / "driver"
+    link.unlink()
+    os.symlink(drv, link)
+    assert ctl.get_state()["controller"]["available"] is True
 
 
 # ---- buttons --------------------------------------------------------------

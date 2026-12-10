@@ -10,6 +10,7 @@ from a8power.manager import Controller  # noqa: E402
 from a8power.migrate import migrate_from_clawpower  # noqa: E402
 
 POLL_SECONDS = 5
+LIGHT_SECONDS = 2  # battery/power light modes need a faster refresh than the main tick
 
 
 class Plugin:
@@ -29,9 +30,15 @@ class Plugin:
         decky.logger.info("A8Power loaded")
 
     async def _poll(self):
+        elapsed = 0
         while True:
-            await asyncio.sleep(POLL_SECONDS)
-            await asyncio.to_thread(self.controller.tick)
+            await asyncio.sleep(LIGHT_SECONDS)
+            elapsed += LIGHT_SECONDS
+            if elapsed >= POLL_SECONDS:
+                elapsed = 0
+                await asyncio.to_thread(self.controller.tick)
+            else:
+                await asyncio.to_thread(self.controller.tick_lights)
 
     async def _unload(self):
         if self._task:
@@ -64,6 +71,15 @@ class Plugin:
 
     async def set_rgb(self, values: dict):
         return await asyncio.to_thread(self.controller.set_rgb, values)
+
+    async def set_rgb_mode(self, mode: str):
+        return await asyncio.to_thread(self.controller.set_rgb_mode, mode)
+
+    async def set_rgb_points(self, mode: str, points: list):
+        return await asyncio.to_thread(self.controller.set_rgb_points, mode, points)
+
+    async def set_rgb_blend(self, on: bool):
+        return await asyncio.to_thread(self.controller.set_rgb_blend, on)
 
     async def get_info(self):
         return await asyncio.to_thread(self.controller.get_info)

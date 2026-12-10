@@ -68,6 +68,12 @@ Checks: `pnpm exec tsc --noEmit` and `pytest`.
 
 Open the Quick Access Menu and pick A8Power. Choose a power mode; with Custom, set the TDP slider and use Advanced for the slow and fast limits. Turn on "Per-game profile" to keep separate settings per game; "Reset to default" removes a game's profile. "Separate AC profile" keeps a second set of settings for when the charger is plugged in; "Reset plugged-in profile" drops it. In Battery, pick a charge limit or charge to 100 % once. The Advanced section holds the `ryzenadj` backend, the 40 W opt-in and the system `ryzenadj` option.
 
+## FAQ
+
+**Why does it run as root?** The power limits, the GPU clock range, CPU boost and SMT, the battery charge limit and the controller settings are all kernel sysfs files that only root may write. It doesn't read Steam login data or other private files, and it doesn't change system startup.
+
+**Does it download anything?** Only `ryzenadj`, and only after you turn that backend on in Advanced: one pinned upstream release, checked against a fixed SHA-256 before use. Nothing else is fetched.
+
 ---
 
 ### Notes
