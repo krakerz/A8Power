@@ -2,9 +2,22 @@
 
 A Decky Loader plugin for power and battery on the AMD MSI Claw A8: TDP, power profile, battery charge limit and battery health, from Steam's Quick Access Menu.
 
-| Power | Battery | Controller | Information | Advanced |
-|:---:|:---:|:---:|:---:|:---:|
-| ![Power tab](docs/tab-power.png) | ![Battery tab](docs/tab-battery.png) | ![Controller tab](docs/tab-controller.png) | ![Information tab](docs/tab-info.png) | ![Advanced tab](docs/tab-advanced.png) |
+<table>
+  <tr>
+    <th width="20%">Power</th>
+    <th width="20%">Battery</th>
+    <th width="20%">Controller</th>
+    <th width="20%">Information</th>
+    <th width="20%">Advanced</th>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/tab-power.png" alt="Power tab" width="170"></td>
+    <td valign="top"><img src="docs/tab-battery.png" alt="Battery tab" width="170"></td>
+    <td valign="top"><img src="docs/tab-controller.png" alt="Controller tab" width="170"></td>
+    <td valign="top"><img src="docs/tab-info.png" alt="Information tab" width="170"></td>
+    <td valign="top"><img src="docs/tab-advanced.png" alt="Advanced tab" width="170"></td>
+  </tr>
+</table>
 
 ## Description
 
