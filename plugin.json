@@ -1,0 +1,17 @@
+{
+  "name": "A8Power",
+  "author": "rie_zel",
+  "flags": [
+    "root"
+  ],
+  "api_version": 1,
+  "publish": {
+    "tags": [
+      "power",
+      "battery",
+      "tdp",
+      "msi-claw"
+    ],
+    "description": "Power mode, TDP and battery charge limit for the AMD MSI Claw A8."
+  }
+}

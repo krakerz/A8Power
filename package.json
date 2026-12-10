@@ -1,0 +1,24 @@
+{
+  "name": "a8power",
+  "version": "0.2.0",
+  "description": "Power and battery controls for the AMD MSI Claw in Steam's Quick Access Menu",
+  "type": "module",
+  "scripts": {
+    "build": "rollup -c",
+    "watch": "rollup -c -w"
+  },
+  "license": "MIT",
+  "packageManager": "pnpm@12.26.0",
+  "dependencies": {
+    "@decky/api": "^1.2.0",
+    "lucide-react": "^1.89.0"
+  },
+  "devDependencies": {
+    "@decky/rollup": "^1.0.2",
+    "@decky/ui": "^5.0.4",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "rollup": "^4.70.1",
+    "typescript": "^7.0.2"
+  }
+}
