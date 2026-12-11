@@ -3,8 +3,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ClawState, getState, Reply } from "./api";
 
 const POLL_MS = 3000;
+const TOAST_COOLDOWN_MS = 3000;
+let lastToast: { body: string; at: number } | null = null;
 
 export function notify(body: string, ok = true) {
+  const now = Date.now();
+  if (lastToast && lastToast.body === body && now - lastToast.at < TOAST_COOLDOWN_MS) return;
+  lastToast = { body, at: now };
   toaster.toast({ title: "A8Power", body, critical: !ok });
 }
 
