@@ -59,8 +59,12 @@ class FakeScxDbus:
         return 1, "", "unhandled"
 
 
-def _setup_scx(dev, monkeypatch):
+def _setup_scx(dev, monkeypatch, *, install_bins=True):
     fake = FakeScxDbus()
+    if install_bins:
+        dev.put("usr/bin/scx_loader", "")
+        for name in fake.supported:
+            dev.put(f"usr/bin/{name}", "")
     orig_run = dev.run
 
     def combined_run(cmd, timeout=10):
@@ -70,6 +74,23 @@ def _setup_scx(dev, monkeypatch):
 
     monkeypatch.setattr(sysio, "run", combined_run)
     return fake
+
+
+def test_scx_missing_loader_binary_skips_dbus(dev, monkeypatch):
+    fake = _setup_scx(dev, monkeypatch, install_bins=False)
+    st = scx.read_state()
+    assert st["supported"] is False
+    assert fake.calls == []
+
+
+def test_scx_filters_uninstalled_scheduler_binaries(dev, monkeypatch):
+    fake = _setup_scx(dev, monkeypatch)
+    fake.supported = ["scx_bpfland", "scx_rburst", "scx_lavd", "scx_rusty"]
+    st = scx.read_state()
+    assert st["supported"] is True
+    assert "scx_rburst" not in st["schedulers"]
+    assert st["schedulers"] == ["scx_bpfland", "scx_lavd", "scx_rusty"]
+    assert scx.apply("scx_rburst") is not None
 
 
 def test_scx_unreachable(dev, monkeypatch):

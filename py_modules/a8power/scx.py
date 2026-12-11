@@ -1,11 +1,14 @@
 """sched_ext CPU scheduler control via scx_loader D-Bus + /etc/scx_loader.toml."""
 
 import re
+import shutil
+from pathlib import Path
 
 from . import sysio
 
 TARGET = ("org.scx.Loader", "/org/scx/Loader", "org.scx.Loader")
 TOML_PATH = "/etc/scx_loader.toml"
+_BIN_DIRS = ("/usr/bin", "/usr/local/bin", "/bin", "/usr/sbin", "/sbin")
 MODES = {0: "Auto", 1: "Gaming", 2: "PowerSave", 3: "LowLatency", 4: "Server"}
 MODE_IDS = {name: idx for idx, name in MODES.items()}
 _INACTIVE = ("", "unknown", "none")
@@ -19,6 +22,19 @@ _UNSUPPORTED = {
     "default_sched": None,
     "default_mode": None,
 }
+
+
+def _has_binary(name: str) -> bool:
+    for d in _BIN_DIRS:
+        if sysio.exists(f"{d}/{name}"):
+            return True
+    return sysio.ROOT == Path("/") and shutil.which(name) is not None
+
+
+def _installed_schedulers() -> list[str]:
+    if not _has_binary("scx_loader"):
+        return []
+    return [s for s in _parse_str_list(_get_prop("SupportedSchedulers")) if _has_binary(s)]
 
 
 def _get_prop(prop: str) -> str | None:
@@ -138,7 +154,7 @@ def _write_toml(scheduler: str | None, mode: str | None) -> None:
 
 
 def read_state() -> dict:
-    schedulers = _parse_str_list(_get_prop("SupportedSchedulers"))
+    schedulers = _installed_schedulers()
     if not schedulers:
         return dict(_UNSUPPORTED)
 
@@ -174,7 +190,7 @@ def read_state() -> dict:
 
 
 def apply(scheduler: str | None, mode: str | None = None) -> str | None:
-    schedulers = _parse_str_list(_get_prop("SupportedSchedulers"))
+    schedulers = _installed_schedulers()
     if not schedulers:
         return "scx_loader is not reachable"
 
