@@ -1,6 +1,6 @@
 {
   "name": "a8power",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Power and battery controls for the AMD MSI Claw in Steam's Quick Access Menu",
   "repository": "https://github.com/krakerz/A8Power",
   "type": "module",

@@ -4,6 +4,7 @@ import {
   DialogButton,
   DialogControlsSection,
   DialogHeader,
+  DropdownItem,
   Field,
   Focusable,
   ModalRoot,
@@ -12,7 +13,7 @@ import {
 } from "@decky/ui";
 import { Check } from "lucide-react";
 import { useRef } from "react";
-import { ButtonName, ClawState, setButton, setRumble } from "../api";
+import { ButtonName, ClawState, setButton, setControllerTarget, setRumble } from "../api";
 import { buttonLabel, groupButtonOptions } from "../buttonLabels";
 import { showModalKeepFocus } from "../modalFocus";
 import { Run } from "../useClawState";
@@ -20,6 +21,12 @@ import { DebouncedSlider, LightsSection } from "./LightsSection";
 
 // MSI firmware defaults; InputPlumber maps these keys to the back buttons.
 const FACTORY_KEYS: Record<ButtonName, string> = { m1: "KEY_RIGHTBRACE", m2: "KEY_LEFTBRACE" };
+
+const EMULATION_LABELS: Record<string, string> = {
+  "xbox-elite": "Xbox Elite (no gyro)",
+  "ds5-edge": "DualSense Edge (gyro)",
+  deck: "Steam Deck (gyro)",
+};
 
 function ButtonPickerModal({
   button,
@@ -100,9 +107,30 @@ export function ControllerSection({ state, run }: { state: ClawState; run: Run }
   const latestRumble = useRef({ left: rumbleLeft, right: rumbleRight });
   latestRumble.current = { left: rumbleLeft, right: rumbleRight };
 
+  const emulationOptions = c.emulation.targets.map((t) => ({
+    data: t,
+    label: EMULATION_LABELS[t] ?? t,
+  }));
+
+  const emulationSection = c.emulation.available && (
+    <PanelSection title="Controller emulation">
+      <PanelSectionRow>
+        <DropdownItem
+          label="Emulated controller"
+          description="Switch to DualSense Edge or Steam Deck to enable the built-in gyro in Steam Input. Reconnects the virtual controller."
+          layout="below"
+          rgOptions={emulationOptions}
+          selectedOption={c.emulation.current ?? "xbox-elite"}
+          onChange={(opt) => run(() => setControllerTarget(String(opt.data)))}
+        />
+      </PanelSectionRow>
+    </PanelSection>
+  );
+
   if (!c.available) {
     return (
       <>
+        {emulationSection}
         <PanelSection>
           <PanelSectionRow>
             <Field label="Controller settings unavailable" />
@@ -118,6 +146,7 @@ export function ControllerSection({ state, run }: { state: ClawState; run: Run }
 
   return (
     <>
+      {emulationSection}
       <PanelSection title="Rumble">
         {perProfile && (
           <PanelSectionRow>

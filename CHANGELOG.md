@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-11
+
+### Added
+- Controller emulation picker in the Controller tab when InputPlumber is available, switching between Xbox Elite, DualSense Edge, and Steam Deck to enable the built-in gyro in Steam Input.
+
 ## [0.5.1] — 2026-12-11
 
 ### Fixed

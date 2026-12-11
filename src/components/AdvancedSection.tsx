@@ -170,6 +170,7 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
             <DropdownItem
               label="Scheduler"
               description={scx.current ? "Saved to /etc/scx_loader.toml" : "Using kernel default scheduler"}
+              layout="below"
               rgOptions={scxOptions}
               selectedOption={scx.current ?? "off"}
               onChange={(opt) => run(() => setScx(opt.data === "off" ? null : String(opt.data)))}
@@ -179,6 +180,7 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
             <PanelSectionRow>
               <DropdownItem
                 label="Mode"
+                layout="below"
                 rgOptions={scx.modes.map((m) => ({ data: m, label: m }))}
                 selectedOption={scx.mode ?? scx.modes[0]}
                 onChange={(opt) => run(() => setScx(scx.current, String(opt.data)))}

@@ -5,7 +5,7 @@ import logging
 import threading
 from pathlib import Path
 
-from . import battery, bootvrr, controller, cpugpu, epp, fan, info, interlock, ppd, ppt, rgb, ryzenadj, scx, sysio, updater, vrr
+from . import battery, bootvrr, controller, cpugpu, epp, fan, info, inputplumber, interlock, ppd, ppt, rgb, ryzenadj, scx, sysio, updater, vrr
 from .settings import Settings, new_profile
 
 MODES = ("eco", "balanced", "performance", "custom")
@@ -445,7 +445,13 @@ class Controller:
             except Exception:
                 self.log.exception("startup update cleanup failed")
             self._finish_full_once()
-            for name, step in (("power", self._apply), ("battery", self._apply_battery), ("fan", self._apply_fan), ("vrr", self._sync_vrr)):
+            for name, step in (
+                ("power", self._apply),
+                ("battery", self._apply_battery),
+                ("fan", self._apply_fan),
+                ("vrr", self._sync_vrr),
+                ("controller_target", self._apply_controller_target),
+            ):
                 try:
                     err = step()
                 except Exception:
@@ -661,6 +667,7 @@ class Controller:
             "buttons_saved": {n: saved.get(n) for n in controller.BUTTONS},
             "buttons_original": {n: original.get(n) for n in controller.BUTTONS},
             "options": controller.options(path) if path else [],
+            "emulation": {**inputplumber.read_state(), "saved": self.s.get("controller_target")},
         }
 
     def _rgb_state(self) -> dict:
@@ -980,6 +987,25 @@ class Controller:
         wanted[button] = value
         self.s.set(buttons=wanted, buttons_original=original)
         return self._apply_controller(self._profile())
+
+    def _apply_controller_target(self) -> str | None:
+        saved = self.s.get("controller_target")
+        if not saved:
+            return None
+        st = inputplumber.read_state()
+        if st["available"] and st["current"] != saved:
+            return inputplumber.set_target(saved)
+        return None
+
+    @_guard
+    def set_controller_target(self, target: str):
+        if target not in inputplumber.TARGETS:
+            return f"Unknown controller target {target}"
+        err = inputplumber.set_target(target)
+        if err:
+            return err
+        self.s.set(controller_target=target)
+        return None
 
     @_guard
     def set_cpu_gpu(self, key: str, value):

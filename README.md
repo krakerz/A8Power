@@ -25,7 +25,7 @@ On the AMD Claw A8, A8Power sets TDP through the MSI firmware power limits (they
 
 TDP, CPU and GPU control stay locked while another TDP tool (SimpleDeckyTDP, PowerTools, ClawDeck, hhd, PowerStation) is active, so two tools never fight over the same limits.
 
-**Status:** early release (0.5.1), written for the MSI Claw A8 and not yet tested on other devices.
+**Status:** early release (0.6.0), written for the MSI Claw A8 and not yet tested on other devices.
 
 ## Features
 
@@ -33,6 +33,7 @@ TDP, CPU and GPU control stay locked while another TDP tool (SimpleDeckyTDP, Pow
 - CPU boost and SMT toggles, and a GPU clock range (min and max, or Auto); they are part of the profile and locked like TDP while another tool is active
 - CPU energy preference override per power mode (needs the amd-pstate driver in active mode); the daemon's value is handed back on Auto or when the plugin stops
 - Controller rumble strength per profile, and single-key remapping of the M1 and M2 back buttons (with a restore option; keep the factory keys if you map the back buttons or key combos in Steam Input, since InputPlumber relies on them)
+- Optional controller emulation picker when InputPlumber is running (Xbox Elite, DualSense Edge, Steam Deck), allowing the built-in gyro to work in Steam Input while keeping back paddles
 - Joystick RGB lights (colour, effect, brightness, speed), off by default and never touched unless you turn it on; left alone while HueSync is active
 - Light modes that colour the rings by battery level or power draw, with editable colour points
 - Fan profiles (Default, Quiet, Cool); the factory curve is restored when you pick Default or the plugin stops
@@ -55,6 +56,7 @@ TDP, CPU and GPU control stay locked while another TDP tool (SimpleDeckyTDP, Pow
 - power-profiles-daemon (for the power profile; `busctl` from systemd talks to it)
 - Python 3 (stdlib only, as shipped with Decky)
 - Optional: `scx_loader` (`org.scx.Loader` on the system bus) for the `sched_ext` CPU scheduler picker
+- Optional: InputPlumber (`org.shadowblip.InputPlumber` on the system bus) for controller emulation / gyro switching
 - Optional: network access for checking/installing A8Power updates from GitHub releases and downloading `ryzenadj` ([FlyGoat/RyzenAdj](https://github.com/FlyGoat/RyzenAdj), LGPL-3.0)
 
 ### Build
@@ -116,6 +118,8 @@ Where you pick the entry yourself (GRUB without a stored choice, Limine, rEFInd)
 **Why is there no custom fan curve?** The fan controller caps the fan speed by CPU temperature: about 5,200 rpm below ~63 °C, about 7,200 rpm up to ~80 °C and about 8,000 rpm above. A curve can only choose a speed below that cap, so "100 % at 40 °C" still runs at ~5,200 rpm on a cool device. The presets (Quiet, Cool) work within the cap; a custom curve may come back if a firmware update lifts it.
 
 **Can M1 and M2 be mapped to key combos (like `Ctrl+Shift+1`)?** Not through A8Power's back-button remap — the `hid-msi` driver only accepts a single key or gamepad button per paddle. Keep M1 and M2 on their factory keys (`KEY_RIGHTBRACE` / `KEY_LEFTBRACE`) so InputPlumber exposes them as L4 and R4, then bind the combo in Steam Input (**Controller Settings → Edit Layout → Buttons → L4/R4**, using **Add sub command** for the extra keys).
+
+**Why does the Claw vibrate on Steam / QAM presses in Steam Deck emulation mode?** Steam sends a hardcoded Steam Deck button-click haptic pulse even when **Steam Haptics** is turned off, and InputPlumber forwards that pulse to the Claw's rumble motors. Use **DualSense Edge (gyro)** instead if you want gyro without the Steam/QAM vibration.
 
 ---
 
