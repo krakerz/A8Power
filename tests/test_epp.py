@@ -73,6 +73,14 @@ def test_write_all_online_cpus_skips_offline(pstate):
     assert not (pstate.root / cpu_file(3)).exists()
 
 
+def test_write_skips_offline_cpu_with_leftover_cpufreq_dir(pstate):
+    # amd-pstate keeps cpufreq/ on offline CPUs and returns EBUSY on write.
+    (pstate.root / cpu_file(3)).parent.mkdir(parents=True, exist_ok=True)
+    (pstate.root / cpu_file(3)).mkdir()  # would raise IsADirectoryError if touched
+    epp.write("power")
+    assert values(pstate) == ["power"] * 3
+
+
 def test_write_rejects_unknown_and_reports_failure(pstate):
     with pytest.raises(OSError, match="Unknown"):
         epp.write("turbo")

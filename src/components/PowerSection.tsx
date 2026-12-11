@@ -259,7 +259,11 @@ export function PowerSection({ state, run }: { state: ClawState; run: Run }) {
         )}
       </PanelSection>
 
-      {(state.cpu_gpu.boost_available || state.cpu_gpu.smt_available || state.cpu_gpu.gpu_available) && (
+      {(state.cpu_gpu.boost_available ||
+        state.cpu_gpu.smt_available ||
+        (state.experimental_controls && state.cpu_gpu.cores_available) ||
+        state.cpu_gpu.freq_available ||
+        state.cpu_gpu.gpu_available) && (
         <PanelSection title="CPU / GPU">
           {state.cpu_gpu.boost_available && (
             <PanelSectionRow>
@@ -280,6 +284,55 @@ export function PowerSection({ state, run }: { state: ClawState; run: Run }) {
                 onChange={(v) => run(() => setCpuGpu("smt", v))}
               />
             </PanelSectionRow>
+          )}
+          {state.experimental_controls && state.cpu_gpu.cores_available && state.cpu_gpu.cores_total && (
+            <PanelSectionRow>
+              <DropdownItem
+                layout="below"
+                label="Active CPU cores"
+                description="Park extra cores to give the GPU more power headroom at low TDP"
+                disabled={!!locked}
+                rgOptions={[
+                  { data: "all", label: `All (${state.cpu_gpu.cores_total} cores)` },
+                  ...Array.from({ length: state.cpu_gpu.cores_total - 2 }, (_, i) => {
+                    const n = state.cpu_gpu.cores_total! - 1 - i;
+                    return { data: n, label: `${n} cores` };
+                  }),
+                ]}
+                selectedOption={state.cpu_gpu.profile.cpu_cores ?? "all"}
+                onChange={(opt) =>
+                  run(() => setCpuGpu("cpu_cores", opt.data === "all" ? null : Number(opt.data)))
+                }
+              />
+            </PanelSectionRow>
+          )}
+          {state.cpu_gpu.freq_available && state.cpu_gpu.cpu_freq_range && (
+            <>
+              <PanelSectionRow>
+                <ToggleField
+                  label="CPU frequency limit"
+                  disabled={!!locked}
+                  checked={state.cpu_gpu.profile.cpu_max_mhz !== null}
+                  onChange={(on) => {
+                    const [lo, hi] = state.cpu_gpu.cpu_freq_range!;
+                    const target = Math.round(Math.min(hi, Math.max(lo, 2800)) / MHZ_STEP) * MHZ_STEP;
+                    run(() => setCpuGpu("cpu_max_mhz", on ? target : null));
+                  }}
+                />
+              </PanelSectionRow>
+              {state.cpu_gpu.profile.cpu_max_mhz !== null && (
+                <LimitSlider
+                  label="Max CPU frequency"
+                  value={state.cpu_gpu.profile.cpu_max_mhz}
+                  min={state.cpu_gpu.cpu_freq_range[0]}
+                  max={state.cpu_gpu.cpu_freq_range[1]}
+                  step={MHZ_STEP}
+                  suffix=" MHz"
+                  disabled={!!locked}
+                  onPush={(v) => run(() => setCpuGpu("cpu_max_mhz", v))}
+                />
+              )}
+            </>
           )}
           {state.cpu_gpu.gpu_available && <GpuClock state={state} run={run} />}
         </PanelSection>

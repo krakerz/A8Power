@@ -108,6 +108,9 @@ class Plugin:
     async def set_vrr_boot(self, on: bool):
         return await asyncio.to_thread(self.controller.set_vrr_boot, on)
 
+    async def set_abm(self, level: int | None = None):
+        return await asyncio.to_thread(self.controller.set_abm, level)
+
     async def get_info(self):
         return await asyncio.to_thread(self.controller.get_info)
 

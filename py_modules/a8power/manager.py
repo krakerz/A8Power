@@ -5,8 +5,8 @@ import logging
 import threading
 from pathlib import Path
 
-from . import battery, bootvrr, controller, cpugpu, epp, fan, info, inputplumber, interlock, ppd, ppt, rgb, ryzenadj, scx, sysio, updater, vrr
-from .settings import Settings, new_profile
+from . import abm, battery, bootvrr, controller, cpugpu, epp, fan, info, inputplumber, interlock, ppd, ppt, rgb, ryzenadj, scx, sysio, updater, vrr
+from .settings import DEFAULTS, Settings, new_profile
 
 MODES = ("eco", "balanced", "performance", "custom")
 LOCKABLE = ("performance", "custom")
@@ -22,17 +22,29 @@ RESUME_JUMP_S = 10
 FAN_PROFILES = ("default", "quiet", "cool")
 
 
+_QUIET_RPCS = frozenset({"get_state", "get_info", "set_active_game"})
+
+
+def _fmt_call(name: str, args: tuple, kwargs: dict) -> str:
+    parts = [repr(a) for a in args] + [f"{k}={v!r}" for k, v in kwargs.items()]
+    return f"{name}({', '.join(parts)})"
+
+
 def _guard(fn):
     @functools.wraps(fn)
     def wrapper(self, *args, **kwargs):
+        call = _fmt_call(fn.__name__, args, kwargs)
         with self.lock:
             try:
                 err = fn(self, *args, **kwargs)
             except Exception as exc:  # never raise into the frontend
-                self.log.exception("%s failed", fn.__name__)
+                self.log.exception("%s raised", call)
                 return {"ok": False, "error": f"Unexpected error: {exc}"}
             if isinstance(err, str):
+                self.log.warning("%s failed: %s", call, err)
                 return {"ok": False, "error": err}
+            if fn.__name__ not in _QUIET_RPCS:
+                self.log.info("%s ok", call)
             result = {"ok": True, **(err or {})}
             result["state"] = self._state()
             return result
@@ -65,6 +77,8 @@ class Controller:
         self._fan_err: str | None = None
         self._epp_written = False  # an override of ours is in the CPUs, so Auto has to hand the daemon's value back
         self._epp_logged: str | None = None
+        self._cores_written = False
+        self._freq_written = False
         self._update: dict = {
             "latest": None,
             "available": False,
@@ -158,8 +172,43 @@ class Controller:
 
     def _set_ppd(self, profile: str) -> str | None:
         err = ppd.set_profile(profile)
+        if err is not None:
+            boost_off = cpugpu.boost() is False
+            counts = cpugpu.core_counts()
+            parked = counts is not None and counts[0] < counts[1]
+            if boost_off or parked:
+                # amd-pstate rejects per-policy writes with EINVAL when global boost=0
+                # and EBUSY on offline parked cores' cpufreq policies.
+                self.log.info(
+                    "ppd.set_profile(%s) failed (boost_off=%s, parked=%s): %s; retrying with boost/cores temporarily restored",
+                    profile,
+                    boost_off,
+                    parked,
+                    err,
+                )
+                try:
+                    if parked:
+                        cpugpu.set_cores(None)
+                    if boost_off:
+                        cpugpu.set_boost(True)
+                    err = ppd.set_profile(profile)
+                except OSError as exc:
+                    self.log.warning("could not temporarily restore boost/cores for ppd: %s", exc)
+                finally:
+                    if boost_off:
+                        try:
+                            cpugpu.set_boost(False)
+                        except OSError:
+                            pass
+                    if parked and counts is not None:
+                        try:
+                            cpugpu.set_cores(counts[0])
+                        except OSError:
+                            pass
         if err is None:
             self._expected_ppd = profile
+        else:
+            self.log.warning("ppd.set_profile(%s) failed: %s", profile, err)
         return err
 
     def _apply(self) -> str | None:
@@ -167,9 +216,13 @@ class Controller:
         errors = [self._apply_power()]
         if errors[0] is None:
             errors.append(self._apply_epp())
+            errors.append(self._apply_abm())
         prof = self._profile()
         errors += [self._apply_cpugpu(prof), self._apply_controller(prof), self._apply_rgb()]
-        return next((e for e in errors if e), None)
+        failed = [e for e in errors if e]
+        for e in failed[1:]:
+            self.log.warning("additional apply error: %s", e)
+        return failed[0] if failed else None
 
     def _apply_power(self) -> str | None:
         prof = self._profile()
@@ -239,6 +292,24 @@ class Controller:
         elif not err:
             self.log.info("EPP override %s re-applied", value)
 
+    def _apply_abm(self) -> str | None:
+        level = self.s.get("abm")
+        if level is None or abm.path() is None:
+            return None
+        try:
+            abm.write(level)
+        except OSError as exc:
+            return f"Could not set panel power savings: {exc}"
+        return None
+
+    def _sync_abm(self) -> None:
+        level = self.s.get("abm")
+        if level is None or abm.path() is None or abm.read() == level:
+            return
+        err = self._apply_abm()
+        if err:
+            self.log.warning("ABM re-apply: %s", err)
+
     @staticmethod
     def _cg(prof: dict) -> dict:
         """CPU/GPU fields of a profile; profiles saved before 0.2.0 lack them."""
@@ -246,6 +317,8 @@ class Controller:
         return {
             "cpu_boost": prof.get("cpu_boost"),
             "smt": prof.get("smt"),
+            "cpu_cores": prof.get("cpu_cores"),
+            "cpu_max_mhz": prof.get("cpu_max_mhz"),
             "gpu": {"mode": gpu.get("mode", "auto"), "min": gpu.get("min"), "max": gpu.get("max")},
         }
 
@@ -274,6 +347,32 @@ class Controller:
                 changed[key] = value is not None
             except OSError as exc:
                 errors.append(f"Could not set {label}: {exc}")
+        cores = want["cpu_cores"]
+        if cores is not None:
+            try:
+                cpugpu.set_cores(cores, smt_on=want["smt"])
+                self._cores_written = True
+            except OSError as exc:
+                errors.append(f"Could not set CPU cores: {exc}")
+        elif self._cores_written:
+            try:
+                cpugpu.set_cores(None, smt_on=want["smt"])
+                self._cores_written = False
+            except OSError as exc:
+                errors.append(f"Could not restore CPU cores: {exc}")
+        freq = want["cpu_max_mhz"]
+        if freq is not None:
+            try:
+                cpugpu.set_max_freq(freq)
+                self._freq_written = True
+            except OSError as exc:
+                errors.append(f"Could not set CPU max frequency: {exc}")
+        elif self._freq_written:
+            try:
+                cpugpu.set_max_freq(None)
+                self._freq_written = False
+            except OSError as exc:
+                errors.append(f"Could not restore CPU max frequency: {exc}")
         errors += self._apply_gpu(want["gpu"], changed)
         self.s.set(cpugpu_changed=changed)
         return errors[0] if errors else None
@@ -516,6 +615,7 @@ class Controller:
                 self.log.warning("fan re-apply: %s", err)
             self._fan_err = err
         self._sync_epp()
+        self._sync_abm()
 
     # ---- VRR range ------------------------------------------------------
     def _sync_vrr(self) -> None:
@@ -565,8 +665,20 @@ class Controller:
         return None
 
     def shutdown(self) -> None:
-        """Plugin unload: never leave a preset curve or an EPP override behind."""
+        """Plugin unload: never leave parked cores, an EPP override or a preset curve behind."""
         with self.lock:
+            try:
+                if self._cores_written:
+                    cpugpu.set_cores(None)
+                    self._cores_written = False
+            except Exception:
+                self.log.exception("CPU cores restore on unload failed")
+            try:
+                if self._freq_written:
+                    cpugpu.set_max_freq(None)
+                    self._freq_written = False
+            except Exception:
+                self.log.exception("CPU max freq restore on unload failed")
             try:
                 if self._epp_written and (value := epp.PPD_EPP.get(ppd.get_profile() or "")):
                     epp.write(value)
@@ -638,11 +750,20 @@ class Controller:
         gpu = cpugpu.gpu()
         smt = cpugpu.smt()
         boost = cpugpu.boost()
+        counts = cpugpu.core_counts()
+        freq_rng = cpugpu.freq_range()
+        freq_cur = cpugpu.max_freq_mhz()
         return {
             "boost_available": boost is not None,
             "boost": boost,
             "smt_available": smt is not None,
             "smt": smt,
+            "cores_available": counts is not None,
+            "cores_online": counts[0] if counts else None,
+            "cores_total": counts[1] if counts else None,
+            "freq_available": freq_rng is not None,
+            "cpu_max_mhz": freq_cur,
+            "cpu_freq_range": list(freq_rng) if freq_rng else None,
             "gpu_available": gpu is not None,
             "gpu_level": gpu and gpu["level"],
             "gpu_sclk": gpu and gpu["sclk"] and list(gpu["sclk"]),
@@ -736,8 +857,10 @@ class Controller:
             "rgb": self._rgb_state(),
             "fan": self._fan_state(),
             "vrr": vrr.state(*bootvrr.support(), bootvrr.status()),
+            "abm": {"supported": abm.path() is not None, "current": abm.read(), "saved": self.s.get("abm")},
             "scx": scx.read_state(),
             "update": self._update_state(),
+            "experimental_controls": bool(self.s.get("experimental_controls")),
             "allow_40w": self.s.get("allow_40w"),
             "locked_by": self._locked_by(),
             "notice": self.notice,
@@ -841,6 +964,8 @@ class Controller:
             return self._set_rgb_control(bool(value))
         elif key == "check_updates":
             self.s.set(check_updates=bool(value))
+        elif key == "experimental_controls":
+            self.s.set(experimental_controls=bool(value))
         else:
             return f"Unknown setting {key}"
 
@@ -915,6 +1040,25 @@ class Controller:
             self.log.warning("VRR boot %s failed: %s", "install" if on else "remove", err)
             return err
         self.log.info("VRR boot entry %s", "installed, active from the next restart" if on else "removed")
+        return None
+
+    @_guard
+    def set_abm(self, level: int | None):
+        """Display panel_power_savings (0..4), or None for Auto (leave to system)."""
+        if level is not None and (isinstance(level, bool) or not isinstance(level, int) or level not in abm.ABM_LEVELS):
+            return "ABM level must be between 0 and 4"
+        if level is not None:
+            if abm.path() is None:
+                return "Panel power savings is not available on this device"
+            try:
+                abm.write(level)
+            except OSError as exc:
+                return f"Could not set panel power savings: {exc}"
+        self.s.set(abm=level)
+        if level is None:
+            cur_ppd = ppd.get_profile()
+            if cur_ppd:
+                ppd.set_profile(cur_ppd)
         return None
 
     def uninstall(self) -> None:
@@ -1019,6 +1163,22 @@ class Controller:
             avail = cpugpu.boost() if key == "cpu_boost" else cpugpu.smt()
             if value is not None and avail is None:
                 return "CPU boost is not available" if key == "cpu_boost" else "SMT is not available"
+        elif key == "cpu_cores":
+            if value is not None:
+                counts = cpugpu.core_counts()
+                if counts is None:
+                    return "CPU core parking is not available"
+                total = counts[1]
+                if isinstance(value, bool) or not isinstance(value, int) or not 2 <= value <= total:
+                    return f"Active CPU cores must be between 2 and {total}"
+        elif key == "cpu_max_mhz":
+            if value is not None:
+                rng = cpugpu.freq_range()
+                if rng is None:
+                    return "CPU frequency limit is not available"
+                lo, hi = rng
+                if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
+                    return f"CPU max frequency must be between {lo} and {hi} MHz"
         elif key == "gpu":
             value = self._valid_gpu(value)
             if isinstance(value, str):

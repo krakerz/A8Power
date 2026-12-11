@@ -28,20 +28,25 @@ def current() -> str | None:
     return sysio.read(_file("cpu0"))
 
 
+def _online(cpu: str) -> bool:
+    path = f"{CPU_DIR}/{cpu}/online"
+    return (not sysio.exists(path)) or sysio.read_int(path) == 1
+
+
 def write(value: str) -> None:
-    """Every online cpu; offline ones have no cpufreq directory and are skipped. Raises OSError."""
+    """Every online cpu; amd-pstate keeps cpufreq dirs for offline CPUs (EBUSY), so check online too."""
     if value not in CHOICES:
         raise OSError(f"Unknown energy preference {value}")
     cpus = [n for n in sysio.listdir(CPU_DIR) if re.fullmatch(r"cpu\d+", n)]
     written = 0
     for cpu in cpus:
-        if not sysio.exists(_file(cpu)):
+        if not _online(cpu) or not sysio.exists(_file(cpu)):
             continue
         try:
             sysio.write(_file(cpu), value)
             written += 1
         except OSError as exc:
-            if sysio.exists(_file(cpu)):  # still there: a real failure, not a cpu that just went offline
+            if _online(cpu) and sysio.exists(_file(cpu)):  # still online: a real failure, not a cpu that just went offline
                 raise OSError(f"Could not set the CPU energy preference on {cpu}: {exc}") from exc
     if not written:
         raise OSError("No CPU accepts an energy preference")

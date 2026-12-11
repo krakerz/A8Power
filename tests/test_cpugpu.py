@@ -189,7 +189,13 @@ def test_old_profile_without_fields_loads(dev, tmp_path):
     (settings / "a8power.json").write_text(json.dumps(old))
     c = Controller(str(settings), str(tmp_path / "runtime"), DECKY)
     cg = c.get_state()["cpu_gpu"]["profile"]
-    assert cg == {"cpu_boost": None, "smt": None, "gpu": {"mode": "auto", "min": None, "max": None}}
+    assert cg == {
+        "cpu_boost": None,
+        "smt": None,
+        "cpu_cores": None,
+        "cpu_max_mhz": None,
+        "gpu": {"mode": "auto", "min": None, "max": None},
+    }
     assert c.set_mode("balanced")["ok"]
     assert c.set_cpu_gpu("smt", False)["ok"]
 
@@ -244,3 +250,136 @@ def test_tick_writes_nothing_while_locked(dev, ctl, writes):
     ctl.tick()
     assert writes == []
     assert dev.get(BOOST) == "1"
+
+
+def setup_z2e_freq(dev, *, boost_on: bool = True, offline: tuple[int, ...] = ()):
+    # Zen 5 (cpu0..2): 623377..5090910, Zen 5c (cpu3..7): 623377..3324676; boost=0 caps cpuinfo_max_freq at 2000000.
+    for c in range(8):
+        base = f"sys/devices/system/cpu/cpu{c}"
+        if c > 0:
+            dev.put(f"{base}/online", 0 if c in offline else 1)
+        amd_max = 5090910 if c < 3 else 3324676
+        info_max = amd_max if boost_on else 2000000
+        dev.put(f"{base}/cpufreq/cpuinfo_min_freq", 623377)
+        dev.put(f"{base}/cpufreq/cpuinfo_max_freq", info_max)
+        dev.put(f"{base}/cpufreq/amd_pstate_max_freq", amd_max)
+        dev.put(f"{base}/cpufreq/scaling_max_freq", info_max)
+
+
+def test_freq_range_and_max_freq_mhz(dev):
+    assert cpugpu.freq_range() is None
+    assert cpugpu.max_freq_mhz() is None
+
+    setup_z2e_freq(dev, offline=(1, 4))
+    assert cpugpu.freq_range() == (700, 5100)
+    assert cpugpu.max_freq_mhz() == 5090
+
+    # Fallback to cpuinfo_max_freq when amd_pstate_max_freq is absent, and offline CPUs are ignored.
+    for c in range(8):
+        (dev.root / f"sys/devices/system/cpu/cpu{c}/cpufreq/amd_pstate_max_freq").unlink()
+    dev.put("sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq", 2000000)
+    dev.put("sys/devices/system/cpu/cpu2/cpufreq/cpuinfo_max_freq", 2000000)
+    assert cpugpu.freq_range() == (700, 3400)
+
+
+def test_set_max_freq_heterogeneous_boost_offline_and_restore(dev, monkeypatch):
+    setup_z2e_freq(dev, boost_on=True, offline=(5,))
+
+    # 4000 MHz: Zen 5 cores get 4000000, Zen 5c cores clamp to 3324676, offline cpu5 is untouched.
+    cpugpu.set_max_freq(4000)
+    assert dev.get("sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq") == "4000000"
+    assert dev.get("sys/devices/system/cpu/cpu3/cpufreq/scaling_max_freq") == "3324676"
+    assert dev.get("sys/devices/system/cpu/cpu5/cpufreq/scaling_max_freq") == "3324676"
+
+    # Below cpuinfo_min_freq clamps up to cpuinfo_min_freq.
+    cpugpu.set_max_freq(400)
+    assert dev.get("sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq") == "623377"
+
+    # None restores cpuinfo_max_freq per core.
+    cpugpu.set_max_freq(None)
+    assert dev.get("sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq") == "5090910"
+    assert dev.get("sys/devices/system/cpu/cpu3/cpufreq/scaling_max_freq") == "3324676"
+
+    # boost=0: cpuinfo_max_freq is 2000000 on all cores, so 2800 MHz clamps to 2000000.
+    setup_z2e_freq(dev, boost_on=False)
+    cpugpu.set_max_freq(2800)
+    assert dev.get("sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq") == "2000000"
+    assert dev.get("sys/devices/system/cpu/cpu3/cpufreq/scaling_max_freq") == "2000000"
+
+    # EBUSY on a CPU that went offline mid-write is skipped; OSError on an online CPU raises.
+    real_write = sysio.write
+
+    def race_offline(path, value):
+        if "cpu2/cpufreq/scaling_max_freq" in str(path):
+            dev.put("sys/devices/system/cpu/cpu2/online", 0)
+            raise OSError(16, "Device or resource busy")
+        real_write(path, value)
+
+    monkeypatch.setattr(sysio, "write", race_offline)
+    cpugpu.set_max_freq(1500)
+    assert dev.get("sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq") == "1500000"
+
+    def online_error(path, value):
+        if "cpu0/cpufreq/scaling_max_freq" in str(path):
+            raise OSError(13, "Permission denied")
+        real_write(path, value)
+
+    monkeypatch.setattr(sysio, "write", online_error)
+    with pytest.raises(OSError):
+        cpugpu.set_max_freq(1200)
+
+
+def test_controller_cpu_max_mhz_validation_apply_restore_and_shutdown(dev, ctl, writes):
+    # Unavailable before sysfs cpufreq files exist.
+    res = ctl.set_cpu_gpu("cpu_max_mhz", 2800)
+    assert not res["ok"]
+
+    setup_z2e_freq(dev)
+    for bad in (True, False, "2800", 600, 5200):
+        res = ctl.set_cpu_gpu("cpu_max_mhz", bad)
+        assert not res["ok"], f"expected failure for {bad!r}"
+
+    res = ctl.set_cpu_gpu("cpu_max_mhz", 2800)
+    assert res["ok"]
+    cg = res["state"]["cpu_gpu"]
+    assert cg["freq_available"] is True
+    assert cg["cpu_freq_range"] == [700, 5100]
+    assert cg["cpu_max_mhz"] == 2800
+    assert cg["profile"]["cpu_max_mhz"] == 2800
+    assert dev.get("sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq") == "2800000"
+    assert dev.get("sys/devices/system/cpu/cpu3/cpufreq/scaling_max_freq") == "2800000"
+
+    # Tick writes nothing when everything matches.
+    writes.clear()
+    ctl.tick()
+    assert writes == []
+
+    # Per-game switch to a game with a cap applies 2400; back to default restores 2800.
+    ctl.set_setting("per_game_profiles", True)
+    ctl.set_active_game("1234", "Game")
+    assert ctl.set_cpu_gpu("cpu_max_mhz", 2400)["ok"]
+    assert dev.get("sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq") == "2400000"
+    ctl.set_active_game(None)
+    assert dev.get("sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq") == "2800000"
+
+    # Shutdown restores cpuinfo_max_freq and clears _freq_written.
+    ctl.shutdown()
+    assert dev.get("sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq") == "5090910"
+    assert dev.get("sys/devices/system/cpu/cpu3/cpufreq/scaling_max_freq") == "3324676"
+    writes.clear()
+    ctl.shutdown()
+    assert not any("scaling_max_freq" in p for p, _ in writes)
+
+    # Setting back to None restores stock.
+    assert ctl.set_cpu_gpu("cpu_max_mhz", 2400)["ok"]
+    assert dev.get("sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq") == "2400000"
+    res = ctl.set_cpu_gpu("cpu_max_mhz", None)
+    assert res["ok"]
+    assert res["state"]["cpu_gpu"]["profile"]["cpu_max_mhz"] is None
+    assert dev.get("sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq") == "5090910"
+
+    # Locked writes nothing.
+    lock(dev)
+    writes.clear()
+    assert not ctl.set_cpu_gpu("cpu_max_mhz", 2000)["ok"]
+    assert writes == []

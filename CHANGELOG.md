@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-11
+
+### Added
+- Experimental / risky controls toggle in Advanced (off by default) gating 40 W TDP, 30–120 Hz VRR, and CPU core parking.
+- Display panel power savings (AMD ABM levels 0–4 or Auto) in Advanced → Display, re-applied after power profile changes so Eco mode does not override it.
+- Per-profile CPU core parking in the Power tab (keep 2 to all physical cores online, respecting SMT and keeping Zen 5 cores first).
+- Per-profile CPU max frequency cap in the Power tab.
+
+### Fixed
+- Switching power profiles while CPU boost is off or cores are parked now temporarily restores them during the switch instead of failing with an error from the power-profiles daemon.
+- Backend errors and actions are now logged to the plugin log file for easier troubleshooting.
+
 ## [0.6.0] — 2026-12-11
 
 ### Added

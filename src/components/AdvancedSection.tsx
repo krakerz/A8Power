@@ -17,6 +17,7 @@ import {
   installRyzenadj,
   removeRyzenadj,
   restartDecky,
+  setAbm,
   setScx,
   setSetting,
   setVrrBoot,
@@ -27,6 +28,25 @@ const BACKEND_OPTIONS: SingleDropdownOption[] = [
   { data: "firmware", label: "Firmware" },
   { data: "ryzenadj", label: "ryzenadj" },
 ];
+
+function ExperimentalConfirm(props: { onOK: () => void; closeModal?: () => void }) {
+  return (
+    <ConfirmModal
+      strTitle="Enable experimental controls?"
+      strOKButtonText="Enable"
+      onOK={props.onOK}
+      closeModal={props.closeModal}
+      strDescription={
+        <div>
+          <p>
+            Experimental controls (40 W TDP, 30–120 Hz VRR, and CPU core parking) push hardware beyond
+            stock limits and can cause system instability, freezes, or display flicker.
+          </p>
+        </div>
+      }
+    />
+  );
+}
 
 function InstallConfirm(props: { state: ClawState; onOK: () => void; closeModal?: () => void }) {
   const r = props.state.backend.ryzenadj;
@@ -114,6 +134,23 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
 
   return (
     <>
+      <PanelSection title="Experimental">
+        <PanelSectionRow>
+          <ToggleField
+            label="Experimental / risky controls"
+            description="Show 40 W TDP, 30–120 Hz VRR, and CPU core parking"
+            checked={state.experimental_controls}
+            onChange={(v) => {
+              if (v) {
+                showModal(<ExperimentalConfirm onOK={() => run(() => setSetting("experimental_controls", true))} />);
+              } else {
+                run(() => setSetting("experimental_controls", false));
+              }
+            }}
+          />
+        </PanelSectionRow>
+      </PanelSection>
+
       <PanelSection title="TDP Settings">
         <PanelSectionRow>
           <DropdownItem
@@ -125,14 +162,16 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
             onChange={(opt) => run(() => setSetting("tdp_backend", opt.data))}
           />
         </PanelSectionRow>
-        <PanelSectionRow>
-          <ToggleField
-            label="Allow up to 40 W"
-            description="The firmware limit may still cap PL1 at 35 W"
-            checked={state.allow_40w}
-            onChange={(v) => run(() => setSetting("allow_40w", v))}
-          />
-        </PanelSectionRow>
+        {state.experimental_controls && (
+          <PanelSectionRow>
+            <ToggleField
+              label="Allow up to 40 W"
+              description="The firmware limit may still cap PL1 at 35 W"
+              checked={state.allow_40w}
+              onChange={(v) => run(() => setSetting("allow_40w", v))}
+            />
+          </PanelSectionRow>
+        )}
       </PanelSection>
 
       <PanelSection title="Lights">
@@ -147,22 +186,47 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
         </PanelSectionRow>
       </PanelSection>
 
-      <PanelSection title="Display">
-        <PanelSectionRow>
-          <ToggleField
-            label={vrr.experimental ? "VRR from 30 Hz (experimental)" : "VRR from 30 Hz"}
-            description={vrrDesc}
-            checked={vrr.installed}
-            disabled={!vrr.supported}
-            onChange={(v) => run(() => setVrrBoot(v))}
-          />
-        </PanelSectionRow>
-        {vrr.supported && vrr.range && (
-          <PanelSectionRow>
-            <Field description={`Active range: ${vrr.range[0]}\u2013${vrr.range[1]} Hz`} />
-          </PanelSectionRow>
-        )}
-      </PanelSection>
+      {(state.experimental_controls || state.abm.supported) && (
+        <PanelSection title="Display">
+          {state.experimental_controls && (
+            <>
+              <PanelSectionRow>
+                <ToggleField
+                  label={vrr.experimental ? "VRR from 30 Hz (experimental)" : "VRR from 30 Hz"}
+                  description={vrrDesc}
+                  checked={vrr.installed}
+                  disabled={!vrr.supported}
+                  onChange={(v) => run(() => setVrrBoot(v))}
+                />
+              </PanelSectionRow>
+              {vrr.supported && vrr.range && (
+                <PanelSectionRow>
+                  <Field description={`Active range: ${vrr.range[0]}\u2013${vrr.range[1]} Hz`} />
+                </PanelSectionRow>
+              )}
+            </>
+          )}
+          {state.abm.supported && (
+            <PanelSectionRow>
+              <DropdownItem
+                layout="below"
+                label="Panel power savings (ABM)"
+                description="Dims backlight and adjusts contrast to save battery. Pick Off to prevent colour washout in Eco mode."
+                rgOptions={[
+                  { data: "auto", label: "Auto (system default)" },
+                  { data: 0, label: "Off (0 — accurate colours)" },
+                  { data: 1, label: "Level 1 (minimal)" },
+                  { data: 2, label: "Level 2 (balanced)" },
+                  { data: 3, label: "Level 3 (strong)" },
+                  { data: 4, label: "Level 4 (maximum saving)" },
+                ]}
+                selectedOption={state.abm.saved ?? "auto"}
+                onChange={(opt) => run(() => setAbm(opt.data === "auto" ? null : Number(opt.data)))}
+              />
+            </PanelSectionRow>
+          )}
+        </PanelSection>
+      )}
 
       {scx.supported && (
         <PanelSection title="CPU Scheduler">
