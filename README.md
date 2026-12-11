@@ -76,6 +76,7 @@ pnpm install && pnpm build
 
 ```
 A8Power/
+  bin/vrr-undo.sh
   dist/index.js
   main.py
   py_modules/
@@ -94,7 +95,7 @@ Open the Quick Access Menu and pick A8Power. Choose a power mode; with Custom, s
 
 ## FAQ
 
-**Why does it run as root?** The power limits, the GPU clock range, CPU boost and SMT, the battery charge limit and the controller settings are all kernel sysfs files that only root may write. It doesn't read Steam login data or other private files, and it only touches system startup when you turn on VRR from 30 Hz (see below).
+**Why does it run as root?** The power limits, the GPU clock range, CPU boost and SMT, the battery charge limit and the controller settings are all kernel sysfs files that only root may write. It doesn't read Steam login data or other private files, and it only writes outside sysfs when you turn on VRR from 30 Hz (see below), change the CPU scheduler (`/etc/scx_loader.toml`), or install a plugin update (replaces its own folder and restarts Decky).
 
 **Does it download anything?** Two things, both verified against SHA-256:
 - **Plugin updates:** checks published GitHub releases for `krakerz/A8Power` on startup (can be turned off in **Advanced → Updates**) and downloads `A8Power-<version>.zip` only when you click Update.
