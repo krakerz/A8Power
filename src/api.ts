@@ -170,6 +170,26 @@ export interface EppState {
   auto_value: EppValue | null; // what the power profile of the selected mode sets
 }
 
+export interface ScxState {
+  supported: boolean;
+  current: string | null;
+  mode: string | null;
+  schedulers: string[];
+  modes: string[];
+  default_sched: string | null;
+  default_mode: string | null;
+}
+
+export interface UpdateState {
+  current: string;
+  latest: string | null;
+  available: boolean;
+  installed_version: string | null;
+  error: string | null;
+  check_updates: boolean;
+  release_url: string | null;
+}
+
 export interface ClawState {
   mode: Mode | null;
   mode_saved: boolean;
@@ -190,6 +210,8 @@ export interface ClawState {
   rgb: RgbState;
   fan: FanState;
   vrr: VrrState;
+  scx: ScxState;
+  update: UpdateState;
   allow_40w: boolean;
   locked_by: string | null;
   notice: string | null;
@@ -233,5 +255,9 @@ export const removeRyzenadj = callable<[], Reply>("remove_ryzenadj");
 export const setChargeLimit = callable<[end: number], Reply>("set_charge_limit");
 export const chargeFullOnce = callable<[], Reply>("charge_full_once");
 export const cancelFullOnce = callable<[], Reply>("cancel_full_once");
+export const setScx = callable<[scheduler: string | null, mode?: string | null], Reply>("set_scx");
+export const checkUpdate = callable<[], Reply>("check_update");
+export const applyUpdate = callable<[], Reply>("apply_update");
+export const restartDecky = callable<[], Reply>("restart_decky");
 
 export const getVersion = callable<[], string>("get_version");

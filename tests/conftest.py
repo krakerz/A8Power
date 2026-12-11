@@ -69,7 +69,7 @@ def dev(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(sysio, "ROOT", root)
     monkeypatch.setattr(sysio, "run", d.run)
-    monkeypatch.setattr(sysio, "download", lambda url, timeout=60: d.downloads)
+    monkeypatch.setattr(sysio, "download", lambda url, timeout=60, max_bytes=None: d.downloads)
     monkeypatch.setattr(sysio, "clocks", lambda: (100.0, 100.0))
     monkeypatch.setattr(ppd, "_working", None)
     return d

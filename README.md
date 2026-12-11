@@ -25,7 +25,7 @@ On the AMD Claw A8, A8Power sets TDP through the MSI firmware power limits (they
 
 TDP, CPU and GPU control stay locked while another TDP tool (SimpleDeckyTDP, PowerTools, ClawDeck, hhd, PowerStation) is active, so two tools never fight over the same limits.
 
-**Status:** early release (0.4.0), written for the MSI Claw A8 and not yet tested on other devices.
+**Status:** early release (0.5.0), written for the MSI Claw A8 and not yet tested on other devices.
 
 ## Features
 
@@ -37,6 +37,8 @@ TDP, CPU and GPU control stay locked while another TDP tool (SimpleDeckyTDP, Pow
 - Light modes that colour the rings by battery level or power draw, with editable colour points
 - Fan profiles (Default, Quiet, Cool); the factory curve is restored when you pick Default or the plugin stops
 - Optional VRR from 30 Hz instead of 48 Hz for the A8's own screen (systemd-boot; GRUB, Fedora Atomic/Bazzite, Limine and rEFInd are experimental and untested; not SteamOS): takes effect after a restart; on systemd-boot the next boot is a one-time test that falls back to the normal entry if it fails; `bin/vrr-undo.sh` removes it by hand
+- Optional `sched_ext` CPU scheduler and mode picker (when `scx_loader` is available), switched live and saved to `/etc/scx_loader.toml` so it persists across reboots; hidden when unsupported
+- In-plugin update checker and one-click updater from published GitHub releases (SHA-256 verified, atomic replace with rollback, and a Restart Decky button)
 - Information tab: CPU, GPU, SSD and Wi-Fi temperatures, CPU and GPU clocks, CPU and package power, fan speeds
 - Optional separate profile for when the charger is plugged in, switched automatically on plug and unplug (also per game)
 - Per-game profiles with a default profile, applied when a game starts and restored when it exits
@@ -52,7 +54,8 @@ TDP, CPU and GPU control stay locked while another TDP tool (SimpleDeckyTDP, Pow
 - Decky Loader
 - power-profiles-daemon (for the power profile; `busctl` from systemd talks to it)
 - Python 3 (stdlib only, as shipped with Decky)
-- Optional: network access to download `ryzenadj` ([FlyGoat/RyzenAdj](https://github.com/FlyGoat/RyzenAdj), LGPL-3.0)
+- Optional: `scx_loader` (`org.scx.Loader` on the system bus) for the `sched_ext` CPU scheduler picker
+- Optional: network access for checking/installing A8Power updates from GitHub releases and downloading `ryzenadj` ([FlyGoat/RyzenAdj](https://github.com/FlyGoat/RyzenAdj), LGPL-3.0)
 
 ### Build
 
@@ -61,7 +64,7 @@ TDP, CPU and GPU control stay locked while another TDP tool (SimpleDeckyTDP, Pow
 
 ## Installation
 
-Not released yet. Once released: download `A8Power-<version>.zip` and extract the `A8Power` folder into the Decky plugins directory (`~/homebrew/plugins/`), then restart Decky.
+Download `A8Power-<version>.zip` from the latest GitHub release, extract the `A8Power` folder into the Decky plugins directory (`~/homebrew/plugins/`), then restart Decky. Once installed (0.5.0+), you can update directly from **Advanced → Updates**.
 
 ## Building from source
 
@@ -87,13 +90,15 @@ Checks: `pnpm exec tsc --noEmit` and `pytest`.
 
 ## Usage
 
-Open the Quick Access Menu and pick A8Power. Choose a power mode; with Custom, set the TDP slider and use Advanced for the slow and fast limits. Turn on "Per-game profile" to keep separate settings per game; "Reset to default" removes a game's profile. "Separate AC profile" keeps a second set of settings for when the charger is plugged in; "Reset plugged-in profile" drops it. In Battery, pick a charge limit or charge to 100 % once. The Advanced section holds the `ryzenadj` backend, the 40 W opt-in and the system `ryzenadj` option.
+Open the Quick Access Menu and pick A8Power. Choose a power mode; with Custom, set the TDP slider and use Advanced for the slow and fast limits. Turn on "Per-game profile" to keep separate settings per game; "Reset to default" removes a game's profile. "Separate AC profile" keeps a second set of settings for when the charger is plugged in; "Reset plugged-in profile" drops it. In Battery, pick a charge limit or charge to 100 % once. The Advanced section holds the TDP backend (`ryzenadj` / 40 W opt-in), RGB control, VRR from 30 Hz, the `sched_ext` CPU scheduler (when available), and plugin updates.
 
 ## FAQ
 
 **Why does it run as root?** The power limits, the GPU clock range, CPU boost and SMT, the battery charge limit and the controller settings are all kernel sysfs files that only root may write. It doesn't read Steam login data or other private files, and it only touches system startup when you turn on VRR from 30 Hz (see below).
 
-**Does it download anything?** Only `ryzenadj`, and only after you turn that backend on in Advanced: one pinned upstream release, checked against a fixed SHA-256 before use. Nothing else is fetched.
+**Does it download anything?** Two things, both verified against SHA-256:
+- **Plugin updates:** checks published GitHub releases for `krakerz/A8Power` on startup (can be turned off in **Advanced → Updates**) and downloads `A8Power-<version>.zip` only when you click Update.
+- **`ryzenadj`:** only when you confirm in Advanced — one pinned upstream release, checked against a fixed SHA-256 before use.
 
 **How does "VRR from 30 Hz" work?** The A8's screen can refresh down to 30 Hz, but its EDID (the description the screen hands the GPU driver) says 48 Hz, so below 48 fps the driver doubles frames instead of matching them. The driver only reads that range at boot, so A8Power fixes it at boot: it writes a corrected copy of the EDID (only the four range bytes and their checksums change, and only for the validated panel) into a small extra initrd, `/boot/a8power-edid.img`, and adds its own boot entry, a copy of the one you booted with plus that initrd and `drm.edid_firmware=eDP-1:edid/a8power-30-120.bin`. Your existing entries are never edited and stay in the boot menu as a fallback. The first restart uses the new entry once; only when that boot really shows the 30–120 Hz range does it become the default. After a kernel update the entry is refreshed from the original. Turning the option off (or uninstalling the plugin) restores the previous default and deletes both files; `bin/vrr-undo.sh` does the same by hand.
 

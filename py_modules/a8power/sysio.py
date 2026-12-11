@@ -85,9 +85,28 @@ def run(cmd: list[str], timeout: float = 10) -> tuple[int, str, str]:
         return -1, "", str(exc)
 
 
-def download(url: str, timeout: float = 60) -> bytes:
-    with urllib.request.urlopen(url, timeout=timeout) as resp:  # noqa: S310 (pinned https URL)
+def download(url: str, timeout: float = 60, max_bytes: int | None = None) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "A8Power"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (pinned https URL)
+        if max_bytes is not None:
+            cl = resp.headers.get("Content-Length")
+            if cl is not None and int(cl) > max_bytes:
+                raise ValueError(f"Download exceeds {max_bytes} bytes")
+            data = resp.read(max_bytes + 1)
+            if len(data) > max_bytes:
+                raise ValueError(f"Download exceeds {max_bytes} bytes")
+            return data
         return resp.read()
+
+
+def spawn_detached(cmd: list[str]) -> None:
+    subprocess.Popen(
+        cmd,
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
 
 def clocks() -> tuple[float, float]:

@@ -24,9 +24,13 @@ class Plugin:
             decky.DECKY_PLUGIN_RUNTIME_DIR,
             decky.DECKY_HOME,
             decky.logger,
+            plugin_dir=os.path.dirname(os.path.abspath(__file__)),
+            version=decky.DECKY_PLUGIN_VERSION,
         )
         await asyncio.to_thread(self.controller.startup)
         self._task = asyncio.create_task(self._poll())
+        if self.controller.s.get("check_updates"):
+            asyncio.create_task(asyncio.to_thread(self.controller.check_update, True))
         decky.logger.info("A8Power loaded")
 
     async def _poll(self):
@@ -127,3 +131,15 @@ class Plugin:
 
     async def cancel_full_once(self):
         return await asyncio.to_thread(self.controller.cancel_full_once)
+
+    async def set_scx(self, scheduler: str | None, mode: str | None = None):
+        return await asyncio.to_thread(self.controller.set_scx, scheduler, mode)
+
+    async def check_update(self):
+        return await asyncio.to_thread(self.controller.check_update)
+
+    async def apply_update(self):
+        return await asyncio.to_thread(self.controller.apply_update)
+
+    async def restart_decky(self):
+        return await asyncio.to_thread(self.controller.restart_decky)

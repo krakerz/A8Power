@@ -42,6 +42,7 @@ DEFAULTS = {
     "epp_by_mode": {"eco": None, "balanced": None, "performance": None, "custom": None},  # CPU energy preference override per TDP mode; None = follows the mode
     "fan_factory": None,  # raw snapshot {fan1, fan2, temp1, temp2} of the factory tables, taken in default profile
     "fan_applied": False,  # A8Power wrote tables that are not the factory ones, so default must restore them
+    "check_updates": True,
 }
 
 
