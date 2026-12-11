@@ -63,6 +63,13 @@ export interface RumbleValue {
   right: number;
 }
 
+export interface ControllerEmulationState {
+  available: boolean;
+  current: string | null;
+  saved: string | null;
+  targets: string[];
+}
+
 export interface ControllerState {
   available: boolean;
   rumble: RumbleValue | null; // current hardware values
@@ -73,6 +80,7 @@ export interface ControllerState {
   buttons_saved: Record<ButtonName, string | null>; // remap A8Power keeps applying; null = untouched
   buttons_original: Record<ButtonName, string | null>; // mapping before the first remap; null = none recorded
   options: string[];
+  emulation: ControllerEmulationState;
 }
 
 export interface RgbValues {
@@ -237,6 +245,7 @@ export const setCpuGpu = callable<[key: "cpu_boost" | "smt" | "gpu", value: bool
 );
 export const setRumble = callable<[left: number | null, right: number | null], Reply>("set_rumble");
 export const setButton = callable<[button: ButtonName, value: string | null], Reply>("set_button");
+export const setControllerTarget = callable<[target: string], Reply>("set_controller_target");
 export const setRgb = callable<[values: Partial<RgbValues>], Reply>("set_rgb");
 export const setRgbMode = callable<[mode: RgbMode], Reply>("set_rgb_mode");
 export const setRgbPoints = callable<[mode: "battery" | "power", points: RgbPoint[]], Reply>("set_rgb_points");

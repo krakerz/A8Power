@@ -33,6 +33,7 @@ DEFAULTS = {
     "rumble_changed": False,  # A8Power wrote a rumble value, so None must restore the default
     "buttons": {"m1": None, "m2": None},  # wanted remaps (global: the hardware has one mapping); None = untouched
     "buttons_original": {"m1": None, "m2": None},  # mapping before A8Power's first change, for Restore
+    "controller_target": None,  # InputPlumber emulated gamepad target; None = leave untouched
     "rgb_control": False,  # off: A8Power never touches the LEDs
     "rgb": None,  # {enabled, effect, brightness, color, speed}, seeded from the hardware when control is first enabled
     "rgb_mode": "static",  # static | battery | power: the last two take the colour from rgb_points

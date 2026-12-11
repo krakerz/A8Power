@@ -34,7 +34,7 @@ class Dev:
 
     def run(self, cmd, timeout=10):
         self.cmds.append(list(cmd))
-        if cmd[0] == "busctl":
+        if cmd[0] == "busctl" and any("PowerProfiles" in a for a in cmd):
             if "get-property" in cmd:
                 return 0, f's "{self.ppd_profile}"\n', ""
             if "set-property" in cmd:

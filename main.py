@@ -87,6 +87,9 @@ class Plugin:
     async def set_button(self, button: str, value: str | None = None):
         return await asyncio.to_thread(self.controller.set_button, button, value)
 
+    async def set_controller_target(self, target: str):
+        return await asyncio.to_thread(self.controller.set_controller_target, target)
+
     async def set_rgb(self, values: dict):
         return await asyncio.to_thread(self.controller.set_rgb, values)
 
