@@ -50,7 +50,9 @@ export function BatterySection({ state, run }: { state: ClawState; run: Run }) {
       <PanelSection title="Charging">
         <PanelSectionRow>
           <DropdownItem
+            layout="below"
             label="Charge limit"
+            description="Enforced while awake or in sleep; the EC may charge to 100 % while powered off or hibernated."
             rgOptions={limitOptions(limit)}
             selectedOption={limit}
             onChange={(opt) => run(() => setChargeLimit(opt.data as number))}

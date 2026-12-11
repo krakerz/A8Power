@@ -13,6 +13,8 @@ def new_profile() -> dict:
         # None / auto = A8Power leaves it alone (restoring stock if it had changed it)
         "cpu_boost": None,
         "smt": None,
+        "cpu_cores": None,
+        "cpu_max_mhz": None,
         "gpu": {"mode": "auto", "min": None, "max": None},
         "rumble": None,  # {"left": int, "right": int}; None = leave the driver's value alone
     }
@@ -22,6 +24,7 @@ DEFAULTS = {
     "profiles": {"default": new_profile()},  # "<appid>" entries also carry a "name"
     "per_game_profiles": False,
     "ac_profiles": False,  # profiles may then carry an "ac" sub-profile used while plugged in
+    "experimental_controls": False,
     "allow_40w": False,
     "tdp_backend": "firmware",
     "use_system_ryzenadj": False,
@@ -41,6 +44,7 @@ DEFAULTS = {
     "rgb_blend": False,  # interpolate between points instead of stepping
     "fan_profile": "default",  # default = firmware factory curve; quiet | cool = preset curve (unknown names, e.g. a retired "custom", read as default)
     "epp_by_mode": {"eco": None, "balanced": None, "performance": None, "custom": None},  # CPU energy preference override per TDP mode; None = follows the mode
+    "abm": None,  # Display panel_power_savings (0..4); None = Auto / leave to system
     "fan_factory": None,  # raw snapshot {fan1, fan2, temp1, temp2} of the factory tables, taken in default profile
     "fan_applied": False,  # A8Power wrote tables that are not the factory ones, so default must restore them
     "check_updates": True,

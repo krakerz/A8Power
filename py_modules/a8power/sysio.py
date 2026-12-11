@@ -22,10 +22,13 @@ def read(path: str) -> str | None:
         return None
 
 
-def read_bytes(path: str) -> bytes:
-    """Raw file contents, b"" when unreadable (e.g. a connector's EDID)."""
+def read_bytes(path: str, size: int | None = None) -> bytes:
+    """Raw file contents (or up to `size` bytes), b"" when unreadable."""
     try:
-        return _p(path).read_bytes()
+        if size is None:
+            return _p(path).read_bytes()
+        with _p(path).open("rb") as fh:
+            return fh.read(size)
     except OSError:
         return b""
 

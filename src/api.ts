@@ -49,11 +49,23 @@ export interface CpuGpuState {
   boost: boolean | null;
   smt_available: boolean;
   smt: boolean | null;
+  cores_available: boolean;
+  cores_online: number | null;
+  cores_total: number | null;
+  freq_available: boolean;
+  cpu_max_mhz: number | null;
+  cpu_freq_range: [number, number] | null;
   gpu_available: boolean;
   gpu_level: string | null;
   gpu_sclk: [number, number] | null;
   gpu_range: [number, number] | null;
-  profile: { cpu_boost: boolean | null; smt: boolean | null; gpu: GpuSetting };
+  profile: {
+    cpu_boost: boolean | null;
+    smt: boolean | null;
+    cpu_cores: number | null;
+    cpu_max_mhz: number | null;
+    gpu: GpuSetting;
+  };
 }
 
 export type ButtonName = "m1" | "m2";
@@ -178,6 +190,12 @@ export interface EppState {
   auto_value: EppValue | null; // what the power profile of the selected mode sets
 }
 
+export interface AbmState {
+  supported: boolean;
+  current: number | null;
+  saved: number | null;
+}
+
 export interface ScxState {
   supported: boolean;
   current: string | null;
@@ -218,8 +236,10 @@ export interface ClawState {
   rgb: RgbState;
   fan: FanState;
   vrr: VrrState;
+  abm: AbmState;
   scx: ScxState;
   update: UpdateState;
+  experimental_controls: boolean;
   allow_40w: boolean;
   locked_by: string | null;
   notice: string | null;
@@ -240,9 +260,10 @@ export const setMode = callable<[mode: Mode], Reply>("set_mode");
 export const setEpp = callable<[mode: Mode, value: EppValue | null], Reply>("set_epp");
 export const setCustom = callable<[pl1: number, pl2?: number | null, pl3?: number | null], Reply>("set_custom");
 export const setSetting = callable<[key: string, value: unknown], Reply>("set_setting");
-export const setCpuGpu = callable<[key: "cpu_boost" | "smt" | "gpu", value: boolean | null | GpuSetting], Reply>(
-  "set_cpu_gpu",
-);
+export const setCpuGpu = callable<
+  [key: "cpu_boost" | "smt" | "gpu" | "cpu_cores" | "cpu_max_mhz", value: boolean | number | null | GpuSetting],
+  Reply
+>("set_cpu_gpu");
 export const setRumble = callable<[left: number | null, right: number | null], Reply>("set_rumble");
 export const setButton = callable<[button: ButtonName, value: string | null], Reply>("set_button");
 export const setControllerTarget = callable<[target: string], Reply>("set_controller_target");
@@ -252,6 +273,7 @@ export const setRgbPoints = callable<[mode: "battery" | "power", points: RgbPoin
 export const setRgbBlend = callable<[on: boolean], Reply>("set_rgb_blend");
 export const setFanProfile = callable<[name: FanProfile], Reply>("set_fan_profile");
 export const setVrrBoot = callable<[on: boolean], Reply>("set_vrr_boot");
+export const setAbm = callable<[level: number | null], Reply>("set_abm");
 export const getInfo = callable<[], ({ ok: true } & Info) | { ok: false; error: string }>("get_info");
 export const setActiveGame = callable<
   [appid: string | null, name?: string | null],
