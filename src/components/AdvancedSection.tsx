@@ -1,3 +1,4 @@
+import { useState } from "react";
 import {
   ButtonItem,
   ConfirmModal,
@@ -49,6 +50,7 @@ function InstallConfirm(props: { state: ClawState; onOK: () => void; closeModal?
 }
 
 export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) {
+  const [updateBusy, setUpdateBusy] = useState<"checking" | "updating" | "restarting" | null>(null);
   const r = state.backend.ryzenadj;
   const backend = state.backend.name;
   const owner = state.locked_by;
@@ -236,16 +238,49 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
         </PanelSectionRow>
         <PanelSectionRow>
           {upd.installed_version ? (
-            <ButtonItem layout="below" onClick={() => run(() => restartDecky())}>
-              Restart Decky
+            <ButtonItem
+              layout="below"
+              disabled={updateBusy !== null}
+              onClick={async () => {
+                setUpdateBusy("restarting");
+                try {
+                  await run(() => restartDecky());
+                } finally {
+                  setUpdateBusy(null);
+                }
+              }}
+            >
+              {updateBusy === "restarting" ? "Restarting Decky..." : "Restart Decky"}
             </ButtonItem>
           ) : upd.available && upd.latest ? (
-            <ButtonItem layout="below" onClick={() => run(() => applyUpdate(), `Updated to v${upd.latest}`)}>
-              Update to v{upd.latest}
+            <ButtonItem
+              layout="below"
+              disabled={updateBusy !== null}
+              onClick={async () => {
+                setUpdateBusy("updating");
+                try {
+                  await run(() => applyUpdate(), `Updated to v${upd.latest}`);
+                } finally {
+                  setUpdateBusy(null);
+                }
+              }}
+            >
+              {updateBusy === "updating" ? `Updating to v${upd.latest}...` : `Update to v${upd.latest}`}
             </ButtonItem>
           ) : (
-            <ButtonItem layout="below" onClick={() => run(() => checkUpdate())}>
-              Check for updates
+            <ButtonItem
+              layout="below"
+              disabled={updateBusy !== null}
+              onClick={async () => {
+                setUpdateBusy("checking");
+                try {
+                  await run(() => checkUpdate());
+                } finally {
+                  setUpdateBusy(null);
+                }
+              }}
+            >
+              {updateBusy === "checking" ? "Checking..." : "Check for updates"}
             </ButtonItem>
           )}
         </PanelSectionRow>

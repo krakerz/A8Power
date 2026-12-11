@@ -25,7 +25,7 @@ On the AMD Claw A8, A8Power sets TDP through the MSI firmware power limits (they
 
 TDP, CPU and GPU control stay locked while another TDP tool (SimpleDeckyTDP, PowerTools, ClawDeck, hhd, PowerStation) is active, so two tools never fight over the same limits.
 
-**Status:** early release (0.5.0), written for the MSI Claw A8 and not yet tested on other devices.
+**Status:** early release (0.5.1), written for the MSI Claw A8 and not yet tested on other devices.
 
 ## Features
 

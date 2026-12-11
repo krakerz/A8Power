@@ -1,6 +1,7 @@
 """Every sysfs / subprocess / network access goes through here so tests can swap it."""
 
 import os
+import ssl
 import subprocess
 import time
 import urllib.request
@@ -85,9 +86,36 @@ def run(cmd: list[str], timeout: float = 10) -> tuple[int, str, str]:
         return -1, "", str(exc)
 
 
+_CA_BUNDLES = (
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/ssl/cert.pem",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/ssl/ca-bundle.pem",
+)
+
+
+def _ssl_context() -> ssl.SSLContext:
+    # Decky's bundled Python (PyInstaller) may point OpenSSL at a missing build-host CA path.
+    ctx = ssl.create_default_context()
+    if ctx.cert_store_stats().get("x509_ca", 0) > 0:
+        return ctx
+    for path in _CA_BUNDLES:
+        if os.path.isfile(path):
+            ctx.load_verify_locations(cafile=path)
+            return ctx
+    try:
+        import certifi
+
+        ctx.load_verify_locations(cafile=certifi.where())
+    except ImportError:
+        pass
+    return ctx
+
+
 def download(url: str, timeout: float = 60, max_bytes: int | None = None) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "A8Power"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 (pinned https URL)
+    ctx = _ssl_context() if url.startswith("https://") else None
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:  # noqa: S310 (pinned https URL)
         if max_bytes is not None:
             cl = resp.headers.get("Content-Length")
             if cl is not None and int(cl) > max_bytes:

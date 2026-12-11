@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.5.1] — 2026-12-11
+
+### Fixed
+- Update checks and downloads now fall back to the system CA certificate bundle when Decky's bundled Python has no certificates loaded.
+- Update buttons disable while a check or install is in progress, and duplicate notifications are suppressed for a short cooldown.
+
 ## [0.5.0] — 2026-12-11
 
 ### Added
