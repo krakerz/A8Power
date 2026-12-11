@@ -9,7 +9,17 @@ import {
   SingleDropdownOption,
   ToggleField,
 } from "@decky/ui";
-import { ClawState, installRyzenadj, removeRyzenadj, setSetting, setVrrBoot } from "../api";
+import {
+  applyUpdate,
+  checkUpdate,
+  ClawState,
+  installRyzenadj,
+  removeRyzenadj,
+  restartDecky,
+  setScx,
+  setSetting,
+  setVrrBoot,
+} from "../api";
 import { Run } from "../useClawState";
 
 const BACKEND_OPTIONS: SingleDropdownOption[] = [
@@ -85,6 +95,21 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
       " 30 Hz is below MSI's official floor: if the screen flickers in low-fps scenes, turn it off."
     : (vrr.reason ?? "Not supported on this screen");
 
+  const scx = state.scx;
+  const scxOptions: SingleDropdownOption[] = [
+    { data: "off", label: "Off (kernel default)" },
+    ...scx.schedulers.map((s) => ({ data: s, label: s.replace(/^scx_/, "") })),
+  ];
+
+  const upd = state.update;
+  const updateDesc = upd.installed_version
+    ? `Updated to v${upd.installed_version} — restart Decky to apply`
+    : upd.error
+      ? `v${upd.current} · ${upd.error}`
+      : upd.available && upd.latest
+        ? `v${upd.current} · v${upd.latest} available`
+        : `v${upd.current} · Up to date`;
+
   return (
     <>
       <PanelSection title="TDP Settings">
@@ -137,6 +162,30 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
         )}
       </PanelSection>
 
+      {scx.supported && (
+        <PanelSection title="CPU Scheduler">
+          <PanelSectionRow>
+            <DropdownItem
+              label="Scheduler"
+              description={scx.current ? "Saved to /etc/scx_loader.toml" : "Using kernel default scheduler"}
+              rgOptions={scxOptions}
+              selectedOption={scx.current ?? "off"}
+              onChange={(opt) => run(() => setScx(opt.data === "off" ? null : String(opt.data)))}
+            />
+          </PanelSectionRow>
+          {scx.current !== null && scx.modes.length > 1 && (
+            <PanelSectionRow>
+              <DropdownItem
+                label="Mode"
+                rgOptions={scx.modes.map((m) => ({ data: m, label: m }))}
+                selectedOption={scx.mode ?? scx.modes[0]}
+                onChange={(opt) => run(() => setScx(scx.current, String(opt.data)))}
+              />
+            </PanelSectionRow>
+          )}
+        </PanelSection>
+      )}
+
       <PanelSection title="ryzenadj">
         {r.system_available && (
           <PanelSectionRow>
@@ -172,6 +221,34 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
             </ButtonItem>
           </PanelSectionRow>
         )}
+      </PanelSection>
+
+      <PanelSection title="Updates">
+        <PanelSectionRow>
+          <Field label="Version" description={updateDesc} />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <ToggleField
+            label="Check for updates on startup"
+            checked={upd.check_updates}
+            onChange={(v) => run(() => setSetting("check_updates", v))}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          {upd.installed_version ? (
+            <ButtonItem layout="below" onClick={() => run(() => restartDecky())}>
+              Restart Decky
+            </ButtonItem>
+          ) : upd.available && upd.latest ? (
+            <ButtonItem layout="below" onClick={() => run(() => applyUpdate(), `Updated to v${upd.latest}`)}>
+              Update to v{upd.latest}
+            </ButtonItem>
+          ) : (
+            <ButtonItem layout="below" onClick={() => run(() => checkUpdate())}>
+              Check for updates
+            </ButtonItem>
+          )}
+        </PanelSectionRow>
       </PanelSection>
     </>
   );

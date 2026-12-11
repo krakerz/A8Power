@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-11
+
+### Added
+- CPU scheduler and mode picker in the Advanced tab when sched_ext is available, saved to the system configuration so it persists across reboots.
+- In-plugin update checker and one-click updater from published GitHub releases, with startup checks and a Decky restart button.
+
 ## [0.4.0] — 2026-12-10
 
 ### Added

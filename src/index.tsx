@@ -116,9 +116,27 @@ function Content() {
     </PanelSection>
   ) : null;
 
+  const updateBanner = state.update.installed_version ? (
+    <PanelSection>
+      <PanelSectionRow>
+        <Field
+          label="Update ready"
+          description={`Updated to v${state.update.installed_version} — restart Decky in Settings to apply`}
+        />
+      </PanelSectionRow>
+    </PanelSection>
+  ) : state.update.available && state.update.latest ? (
+    <PanelSection>
+      <PanelSectionRow>
+        <Field label="Update available" description={`v${state.update.latest} is available (update in Settings)`} />
+      </PanelSectionRow>
+    </PanelSection>
+  ) : null;
+
   const tabContent = (body: ReactNode) => (
     <div className="a8power-tab-content">
       {errorBanner}
+      {updateBanner}
       {body}
     </div>
   );

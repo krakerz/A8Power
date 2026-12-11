@@ -1,9 +1,11 @@
 import copy
 import functools
+import json
 import logging
 import threading
+from pathlib import Path
 
-from . import battery, bootvrr, controller, cpugpu, epp, fan, info, interlock, ppd, ppt, rgb, ryzenadj, sysio, vrr
+from . import battery, bootvrr, controller, cpugpu, epp, fan, info, interlock, ppd, ppt, rgb, ryzenadj, scx, sysio, updater, vrr
 from .settings import Settings, new_profile
 
 MODES = ("eco", "balanced", "performance", "custom")
@@ -39,12 +41,22 @@ def _guard(fn):
 
 
 class Controller:
-    def __init__(self, settings_dir: str, runtime_dir: str, decky_home: str, log=None):
+    def __init__(
+        self,
+        settings_dir: str,
+        runtime_dir: str,
+        decky_home: str,
+        log=None,
+        plugin_dir: str | Path | None = None,
+        version: str | None = None,
+    ):
         self.log = log or logging.getLogger("a8power")
         self.lock = threading.RLock()
         self.s = Settings(settings_dir)
         self.runtime_dir = runtime_dir
         self.decky_home = decky_home
+        self.plugin_dir = Path(plugin_dir) if plugin_dir else Path(__file__).resolve().parents[2]
+        self.version = version or self._read_version()
         self.active_game: dict | None = None
         self.notice: str | None = None
         self._expected_ppd: str | None = None
@@ -53,6 +65,22 @@ class Controller:
         self._fan_err: str | None = None
         self._epp_written = False  # an override of ours is in the CPUs, so Auto has to hand the daemon's value back
         self._epp_logged: str | None = None
+        self._update: dict = {
+            "latest": None,
+            "available": False,
+            "download_url": None,
+            "digest": None,
+            "release_url": None,
+            "installed_version": None,
+            "error": None,
+        }
+
+    def _read_version(self) -> str:
+        try:
+            data = json.loads((self.plugin_dir / "package.json").read_text())
+            return str(data.get("version") or "0.0.0")
+        except (OSError, ValueError):
+            return "0.0.0"
 
     # ---- profiles -------------------------------------------------------
     def _profiles(self) -> dict:
@@ -412,6 +440,10 @@ class Controller:
 
     def startup(self) -> None:
         with self.lock:
+            try:
+                updater.clean_up_previous(self.plugin_dir)
+            except Exception:
+                self.log.exception("startup update cleanup failed")
             self._finish_full_once()
             for name, step in (("power", self._apply), ("battery", self._apply_battery), ("fan", self._apply_fan), ("vrr", self._sync_vrr)):
                 try:
@@ -697,6 +729,8 @@ class Controller:
             "rgb": self._rgb_state(),
             "fan": self._fan_state(),
             "vrr": vrr.state(*bootvrr.support(), bootvrr.status()),
+            "scx": scx.read_state(),
+            "update": self._update_state(),
             "allow_40w": self.s.get("allow_40w"),
             "locked_by": self._locked_by(),
             "notice": self.notice,
@@ -798,6 +832,8 @@ class Controller:
             return self._set_backend(value)
         elif key == "rgb_control":
             return self._set_rgb_control(bool(value))
+        elif key == "check_updates":
+            self.s.set(check_updates=bool(value))
         else:
             return f"Unknown setting {key}"
 
@@ -1087,3 +1123,60 @@ class Controller:
     def cancel_full_once(self):
         self.s.set(full_once_pending=False)
         return self._apply_battery()
+
+    # ---- sched_ext ------------------------------------------------------
+    @_guard
+    def set_scx(self, scheduler: str | None, mode: str | None = None):
+        return scx.apply(scheduler, mode)
+
+    # ---- self-updater ---------------------------------------------------
+    def _update_state(self) -> dict:
+        return {
+            "current": self.version,
+            "latest": self._update["latest"],
+            "available": self._update["available"],
+            "installed_version": self._update["installed_version"],
+            "error": self._update["error"],
+            "check_updates": self.s.get("check_updates"),
+            "release_url": self._update["release_url"],
+        }
+
+    @_guard
+    def check_update(self, silent: bool = False):
+        try:
+            res = updater.check(self.version)
+        except Exception as exc:
+            if not silent:
+                self._update["error"] = str(exc)
+                return str(exc)
+            self.log.debug("Silent update check failed: %s", exc)
+            return None
+        self._update.update(res)
+        self._update["error"] = None
+        return None
+
+    @_guard
+    def apply_update(self):
+        if not self._update.get("download_url"):
+            try:
+                res = updater.check(self.version)
+            except Exception as exc:
+                self._update["error"] = str(exc)
+                return str(exc)
+            self._update.update(res)
+        dl_url = self._update.get("download_url")
+        if not dl_url:
+            return "No update available"
+        try:
+            updater.install(dl_url, self.plugin_dir, self._update.get("digest"))
+        except Exception as exc:
+            self._update["error"] = str(exc)
+            return str(exc)
+        self._update["installed_version"] = self._update["latest"]
+        self._update["available"] = False
+        self._update["error"] = None
+        return None
+
+    @_guard
+    def restart_decky(self):
+        updater.restart_decky()
