@@ -32,7 +32,7 @@ TDP, CPU and GPU control stay locked while another TDP tool (SimpleDeckyTDP, Pow
 - Four power modes: Eco and Balanced use the power profile only, Performance writes the MSI stock limits (28/40/48 W), Custom sets TDP from 7 to 35 W with optional separate slow and fast limits
 - CPU boost and SMT toggles, and a GPU clock range (min and max, or Auto); they are part of the profile and locked like TDP while another tool is active
 - CPU energy preference override per power mode (needs the amd-pstate driver in active mode); the daemon's value is handed back on Auto or when the plugin stops
-- Controller rumble strength per profile, and remapping of the M1 and M2 back buttons (with a restore option; keep the factory keys if you map the back buttons in Steam Input, since InputPlumber relies on them)
+- Controller rumble strength per profile, and single-key remapping of the M1 and M2 back buttons (with a restore option; keep the factory keys if you map the back buttons or key combos in Steam Input, since InputPlumber relies on them)
 - Joystick RGB lights (colour, effect, brightness, speed), off by default and never touched unless you turn it on; left alone while HueSync is active
 - Light modes that colour the rings by battery level or power draw, with editable colour points
 - Fan profiles (Default, Quiet, Cool); the factory curve is restored when you pick Default or the plugin stops
@@ -113,6 +113,8 @@ Open the Quick Access Menu and pick A8Power. Choose a power mode; with Custom, s
 Where you pick the entry yourself (GRUB without a stored choice, Limine, rEFInd) you need the boot menu. Controller navigation in those menus is unconfirmed, so a USB keyboard may be needed. If the screen misbehaves, pick the normal entry there, or run `bin/vrr-undo.sh` from ssh or a TTY.
 
 **Why is there no custom fan curve?** The fan controller caps the fan speed by CPU temperature: about 5,200 rpm below ~63 °C, about 7,200 rpm up to ~80 °C and about 8,000 rpm above. A curve can only choose a speed below that cap, so "100 % at 40 °C" still runs at ~5,200 rpm on a cool device. The presets (Quiet, Cool) work within the cap; a custom curve may come back if a firmware update lifts it.
+
+**Can M1 and M2 be mapped to key combos (like `Ctrl+Shift+1`)?** Not through A8Power's back-button remap — the `hid-msi` driver only accepts a single key or gamepad button per paddle. Keep M1 and M2 on their factory keys (`KEY_RIGHTBRACE` / `KEY_LEFTBRACE`) so InputPlumber exposes them as L4 and R4, then bind the combo in Steam Input (**Controller Settings → Edit Layout → Buttons → L4/R4**, using **Add sub command** for the extra keys).
 
 ---
 
