@@ -1,6 +1,17 @@
+<div align="center">
+
 # A8Power
 
-A Decky Loader plugin for power and battery on the AMD MSI Claw A8: TDP, power profile, battery charge limit and battery health, from Steam's Quick Access Menu.
+**Decky Loader plugin for power, battery, controller, and display controls on the AMD MSI Claw A8.**
+
+[![Latest Release](https://img.shields.io/github/v/release/krakerz/A8Power?style=for-the-badge&logo=github&label=Release&color=7EC8E3)](https://github.com/krakerz/A8Power/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/krakerz/A8Power/total?style=for-the-badge&label=Downloads&color=4A5A6A)](https://github.com/krakerz/A8Power/releases)
+[![Platform](https://img.shields.io/badge/Decky_Loader-Linux-3DDC84?style=for-the-badge&logoColor=white)](https://github.com/krakerz/A8Power/releases/latest)
+[![License](https://img.shields.io/github/license/krakerz/A8Power?style=for-the-badge&color=5C7CFA)](LICENSE)
+
+[Installation](#installation) • [Features](#features) • [Building](#building-from-source) • [Usage](#usage) • [FAQ](#faq)
+
+</div>
 
 <table>
   <tr>
@@ -21,41 +32,54 @@ A Decky Loader plugin for power and battery on the AMD MSI Claw A8: TDP, power p
 
 ## Description
 
-On the AMD Claw A8, A8Power sets TDP through the MSI firmware power limits (they apply while the `performance` power profile is active), switches the power-profiles-daemon profile and manages the battery charge limit, all from one panel. An upstream `ryzenadj` can optionally be downloaded as an alternative TDP backend.
+On the AMD MSI Claw A8, A8Power sets TDP through the MSI firmware power limits (they apply while the `performance` power profile is active), switches the `power-profiles-daemon` profile, and manages the battery charge limit, controller options, fan presets, and display settings from Steam's Quick Access Menu. An upstream `ryzenadj` binary can optionally be downloaded as an alternative TDP backend.
 
-TDP, CPU and GPU control stay locked while another TDP tool (SimpleDeckyTDP, PowerTools, ClawDeck, hhd, PowerStation) is active, so two tools never fight over the same limits.
+> [!NOTE]
+> Early release (0.7.0), written for the MSI Claw A8 and not yet tested on other devices.
 
-**Status:** early release (0.7.0), written for the MSI Claw A8 and not yet tested on other devices.
+> [!IMPORTANT]
+> TDP, CPU, and GPU controls stay locked while another TDP tool (SimpleDeckyTDP, PowerTools, ClawDeck, hhd, PowerStation) is active, so two tools never fight over the same limits.
 
 ## Features
 
-- Four power modes: Eco and Balanced use the power profile only, Performance writes the MSI stock limits (28/40/48 W), Custom sets TDP from 7 to 35 W with optional separate slow and fast limits
+### Power & Performance
+
+- Four power modes: Eco and Balanced use the power profile only, Performance writes the MSI stock limits (28/40/48 W), and Custom sets TDP from 7 to 35 W with optional separate slow and fast limits
 - CPU boost, SMT, active CPU core count (core parking, keeping Zen 5 cores online first; gated under Experimental controls), CPU max frequency cap, and a GPU clock range (min and max, or Auto); they are part of the profile and locked like TDP while another tool is active
-- CPU energy preference override per power mode (needs the amd-pstate driver in active mode); the daemon's value is handed back on Auto or when the plugin stops
+- CPU energy preference override per power mode (needs the `amd-pstate` driver in active mode); the daemon's value is handed back on Auto or when the plugin stops
+- Per-game profiles with a default profile, applied when a game starts and restored when it exits
+- Optional separate profile for when the charger is plugged in, switched automatically on plug and unplug (also per game)
+- Re-applies your settings after boot, resume, and AC plug changes; follows power profile changes made elsewhere
+- Optional `ryzenadj` backend, downloaded from its upstream release only when you confirm (not bundled, off by default)
+- Optional `sched_ext` CPU scheduler and mode picker (when `scx_loader` is available), switched live and saved to `/etc/scx_loader.toml` so it persists across reboots; hidden when unsupported
+
+### Battery
+
+- Battery charge limit (80–100 %) and a one-time full charge (enforced while awake or in sleep; the EC may charge to 100 % while powered off or hibernated)
+- Battery health summary: charge in mAh, capacity vs. design, power draw, voltage, status, time remaining, cycles, and temperature when the battery reports them
+
+### Controller & Lights
+
 - Controller rumble strength per profile, and single-key remapping of the M1 and M2 back buttons (with a restore option; keep the factory keys if you map the back buttons or key combos in Steam Input, since InputPlumber relies on them)
 - Optional controller emulation picker when InputPlumber is running (Xbox Elite, DualSense Edge, Steam Deck), allowing the built-in gyro to work in Steam Input while keeping back paddles
 - Joystick RGB lights (colour, effect, brightness, speed), off by default and never touched unless you turn it on; left alone while HueSync is active
 - Light modes that colour the rings by battery level or power draw, with editable colour points
+
+### Display, Fan & System
+
 - Fan profiles (Default, Quiet, Cool); the factory curve is restored when you pick Default or the plugin stops
-- Optional VRR from 30 Hz instead of 48 Hz for the A8's own screen (gated under Experimental controls; systemd-boot; GRUB, Fedora Atomic/Bazzite, Limine and rEFInd are experimental and untested; not SteamOS): takes effect after a restart; on systemd-boot the next boot is a one-time test that falls back to the normal entry if it fails; `bin/vrr-undo.sh` removes it by hand
-- Display panel power savings (AMD ABM levels 0–4 or Auto) in Advanced → Display, re-applied after power profile changes so you can save battery or force it off in Eco mode
-- Optional `sched_ext` CPU scheduler and mode picker (when `scx_loader` is available), switched live and saved to `/etc/scx_loader.toml` so it persists across reboots; hidden when unsupported
+- Display panel power savings (AMD ABM levels 0–4 or Auto) in **Advanced → Display**, re-applied after power profile changes so you can save battery or force it off in Eco mode
+- Optional VRR from 30 Hz instead of 48 Hz for the A8's own screen (gated under Experimental controls; systemd-boot; GRUB, Fedora Atomic/Bazzite, Limine, and rEFInd are experimental and untested; not SteamOS): takes effect after a restart; on systemd-boot the next boot is a one-time test that falls back to the normal entry if it fails; `bin/vrr-undo.sh` removes it by hand
+- Information tab: CPU, GPU, SSD, and Wi-Fi temperatures, CPU and GPU clocks, CPU and package power, fan speeds
+- Experimental / risky controls toggle in **Advanced** (off by default) that gates 40 W TDP, 30–120 Hz VRR, and CPU core parking behind a confirmation warning
 - In-plugin update checker and one-click updater from published GitHub releases (SHA-256 verified, atomic replace with rollback, and a Restart Decky button)
-- Information tab: CPU, GPU, SSD and Wi-Fi temperatures, CPU and GPU clocks, CPU and package power, fan speeds
-- Optional separate profile for when the charger is plugged in, switched automatically on plug and unplug (also per game)
-- Per-game profiles with a default profile, applied when a game starts and restored when it exits
-- Re-applies your settings after boot, resume and AC plug changes; follows power profile changes made elsewhere
-- Optional `ryzenadj` backend, downloaded from its upstream release only when you confirm (not bundled, off by default)
-- Experimental / risky controls toggle in Advanced (off by default) that gates 40 W TDP, 30–120 Hz VRR, and CPU core parking behind a confirmation warning
-- Battery charge limit (80–100 %) and a one-time full charge (enforced while awake or in sleep; the EC may charge to 100 % while powered off or hibernated)
-- Battery health summary: charge in mAh, capacity vs. design, power draw, voltage, status, time remaining, cycles and temperature when the battery reports them
 
 ## Dependencies
 
 ### Runtime
 
 - Decky Loader
-- power-profiles-daemon (for the power profile; `busctl` from systemd talks to it)
+- `power-profiles-daemon` (for the power profile; `busctl` from systemd talks to it)
 - Python 3 (stdlib only, as shipped with Decky)
 - Optional: `scx_loader` (`org.scx.Loader` on the system bus) for the `sched_ext` CPU scheduler picker
 - Optional: InputPlumber (`org.shadowblip.InputPlumber` on the system bus) for controller emulation / gyro switching
@@ -68,15 +92,33 @@ TDP, CPU and GPU control stay locked while another TDP tool (SimpleDeckyTDP, Pow
 
 ## Installation
 
-Download `A8Power-<version>.zip` from the latest GitHub release, extract the `A8Power` folder into the Decky plugins directory (`~/homebrew/plugins/`), then restart Decky. Once installed (0.5.0+), you can update directly from **Advanced → Updates**.
+Download `A8Power-<version>.zip` from the [latest GitHub release](https://github.com/krakerz/A8Power/releases/latest), extract the `A8Power` folder into the Decky plugins directory (`~/homebrew/plugins/`), then restart Decky. Once installed (0.5.0+), you can update directly from **Advanced → Updates**.
 
 ## Building from source
 
-```
+Clone the repository and build the frontend bundle:
+
+```bash
+git clone https://github.com/krakerz/A8Power.git
+cd A8Power
 pnpm install && pnpm build
 ```
 
-`scripts/package.sh` builds and writes `out/A8Power-<version>.zip` with this layout:
+Create the Decky release zip (`out/A8Power-<version>.zip`):
+
+```bash
+./scripts/package.sh
+```
+
+Run the type check and backend tests:
+
+```bash
+pnpm exec tsc --noEmit
+pytest
+```
+
+<details>
+<summary>Package layout</summary>
 
 ```
 A8Power/
@@ -91,15 +133,28 @@ A8Power/
   README.md
 ```
 
-Checks: `pnpm exec tsc --noEmit` and `pytest`.
+</details>
 
 ## Usage
 
-Open the Quick Access Menu and pick A8Power. Choose a power mode; with Custom, set the TDP slider and use Advanced for the slow and fast limits. Turn on "Per-game profile" to keep separate settings per game; "Reset to default" removes a game's profile. "Separate AC profile" keeps a second set of settings for when the charger is plugged in; "Reset plugged-in profile" drops it. In Battery, pick a charge limit or charge to 100 % once. The Advanced section holds the Experimental / risky controls toggle (gating 40 W TDP, 30–120 Hz VRR, and CPU core parking), the TDP backend (`ryzenadj`), RGB control, ABM panel power savings, the `sched_ext` CPU scheduler (when available), and plugin updates.
+Open the Quick Access Menu, select **A8Power**, and choose a power mode:
+- In **Custom**, set the TDP slider and expand **Advanced** if you want separate slow and fast limits.
+
+**Profiles**
+- Turn on **Per-game profile** to keep separate settings per game; **Reset to default** removes a game's profile.
+- Turn on **Separate AC profile** to keep a second set of settings for when the charger is plugged in; **Reset plugged-in profile** drops it.
+
+**Battery & Controller**
+- In **Battery**, pick an 80–100 % charge limit or trigger a one-time full charge to 100 %.
+- In **Controller**, adjust rumble strength, remap M1/M2 back buttons, switch InputPlumber controller emulation, and configure joystick RGB lighting.
+
+**Advanced**
+- Enable the **Experimental / risky controls** toggle to unlock 40 W TDP, 30–120 Hz VRR, and CPU core parking.
+- Configure the TDP backend (`ryzenadj`), RGB lighting options, AMD ABM panel power savings, `sched_ext` CPU scheduler (when available), and plugin updates.
 
 ## FAQ
 
-**Why does it run as root?** The power limits, the GPU clock range, CPU boost and SMT, the battery charge limit and the controller settings are all kernel sysfs files that only root may write. It doesn't read Steam login data or other private files, and it only writes outside sysfs when you turn on VRR from 30 Hz (see below), change the CPU scheduler (`/etc/scx_loader.toml`), or install a plugin update (replaces its own folder and restarts Decky).
+**Why does it run as root?** The power limits, the GPU clock range, CPU boost and SMT, the battery charge limit, and the controller settings are all kernel sysfs files that only root may write. It doesn't read Steam login data or other private files, and it only writes outside sysfs when you turn on VRR from 30 Hz (see below), change the CPU scheduler (`/etc/scx_loader.toml`), or install a plugin update (replaces its own folder and restarts Decky).
 
 **Does it download anything?** Two things, both verified against SHA-256:
 - **Plugin updates:** checks published GitHub releases for `krakerz/A8Power` on startup (can be turned off in **Advanced → Updates**) and downloads `A8Power-<version>.zip` only when you click Update.
@@ -117,7 +172,7 @@ Open the Quick Access Menu and pick A8Power. Choose a power mode; with Custom, s
 
 Where you pick the entry yourself (GRUB without a stored choice, Limine, rEFInd) you need the boot menu. Controller navigation in those menus is unconfirmed, so a USB keyboard may be needed. If the screen misbehaves, pick the normal entry there, or run `bin/vrr-undo.sh` from ssh or a TTY.
 
-**Why is there no custom fan curve?** The fan controller caps the fan speed by CPU temperature: about 5,200 rpm below ~63 °C, about 7,200 rpm up to ~80 °C and about 8,000 rpm above. A curve can only choose a speed below that cap, so "100 % at 40 °C" still runs at ~5,200 rpm on a cool device. The presets (Quiet, Cool) work within the cap; a custom curve may come back if a firmware update lifts it.
+**Why is there no custom fan curve?** The fan controller caps the fan speed by CPU temperature: about 5,200 rpm below ~63 °C, about 7,200 rpm up to ~80 °C, and about 8,000 rpm above. A curve can only choose a speed below that cap, so "100 % at 40 °C" still runs at ~5,200 rpm on a cool device. The presets (Quiet, Cool) work within the cap; a custom curve may come back if a firmware update lifts it.
 
 **Can M1 and M2 be mapped to key combos (like `Ctrl+Shift+1`)?** Not through A8Power's back-button remap — the `hid-msi` driver only accepts a single key or gamepad button per paddle. Keep M1 and M2 on their factory keys (`KEY_RIGHTBRACE` / `KEY_LEFTBRACE`) so InputPlumber exposes them as L4 and R4, then bind the combo in Steam Input (**Controller Settings → Edit Layout → Buttons → L4/R4**, using **Add sub command** for the extra keys).
 
