@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [1.0.0] — 2026-12-14
+
+### Added
+- In-plugin changelog viewer button in Updates showing release notes or the bundled changelog.
+
+### Changed
+- Graduated A8Power to 1.0.0 for stable daily use on the AMD MSI Claw A8.
+
 ## [0.7.0] — 2026-12-11
 
 ### Added

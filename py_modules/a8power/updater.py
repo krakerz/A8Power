@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -47,6 +48,7 @@ def check(current_version: str) -> dict:
         raise UpdateError("Release response missing tag_name")
     latest = tag.lstrip("vV")
     release_url = release.get("html_url")
+    notes = str(release.get("body") or "").strip() or None
     if parse_version(latest) <= parse_version(current_version):
         return {
             "latest": latest,
@@ -54,6 +56,7 @@ def check(current_version: str) -> dict:
             "download_url": None,
             "digest": None,
             "release_url": release_url,
+            "release_notes": notes,
         }
 
     asset_name = f"A8Power-{latest}.zip"
@@ -68,6 +71,7 @@ def check(current_version: str) -> dict:
             "download_url": None,
             "digest": None,
             "release_url": release_url,
+            "release_notes": notes,
         }
 
     dl_url = str(asset["browser_download_url"])
@@ -80,7 +84,37 @@ def check(current_version: str) -> dict:
         "download_url": dl_url,
         "digest": asset.get("digest"),
         "release_url": release_url,
+        "release_notes": notes,
     }
+
+
+_CHANGELOG_HEADING_RE = re.compile(r"^## \[([^\]]+)\]")
+
+
+def local_changelog(plugin_dir: Path) -> tuple[str | None, str | None]:
+    try:
+        text = (plugin_dir / "CHANGELOG.md").read_text(encoding="utf-8")
+    except OSError:
+        return (None, None)
+
+    ver: str | None = None
+    body_lines: list[str] = []
+    for line in text.splitlines():
+        m = _CHANGELOG_HEADING_RE.match(line)
+        if m:
+            if ver is not None:
+                break
+            candidate = m.group(1).strip()
+            if candidate.lower() != "unreleased":
+                ver = candidate
+            continue
+        if ver is not None:
+            body_lines.append(line)
+
+    body = "\n".join(body_lines).strip()
+    if not ver or not body:
+        return (None, None)
+    return (ver, body)
 
 
 def _validate_zip(zf: zipfile.ZipFile) -> None:

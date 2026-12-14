@@ -18,7 +18,7 @@ mkdir -p "$dest/dist" out
 cp dist/index.js "$dest/dist/"
 cp -r py_modules "$dest/"
 find "$dest" -name __pycache__ -type d -prune -exec rm -rf {} +
-cp main.py plugin.json package.json LICENSE README.md "$dest/"
+cp main.py plugin.json package.json LICENSE README.md CHANGELOG.md "$dest/"
 cp -r LICENSES "$dest/"
 mkdir -p "$dest/bin"
 cp bin/vrr-undo.sh "$dest/bin/"

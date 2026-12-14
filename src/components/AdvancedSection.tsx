@@ -350,6 +350,28 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
             </ButtonItem>
           )}
         </PanelSectionRow>
+        <PanelSectionRow>
+          <ButtonItem
+            layout="below"
+            onClick={() =>
+              showModal(
+                <ConfirmModal
+                  bAlertDialog
+                  strTitle={`Changelog — v${upd.release_notes_version ?? upd.current}`}
+                  strOKButtonText="Close"
+                  strDescription={
+                    <div style={{ whiteSpace: "pre-wrap", maxHeight: 360, overflowY: "auto", fontSize: 13 }}>
+                      {upd.release_notes ??
+                        "No changelog available. Check for updates to fetch the latest release notes."}
+                    </div>
+                  }
+                />,
+              )
+            }
+          >
+            Changelog
+          </ButtonItem>
+        </PanelSectionRow>
       </PanelSection>
     </>
   );

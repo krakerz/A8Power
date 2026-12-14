@@ -35,7 +35,7 @@
 On the AMD MSI Claw A8, A8Power sets TDP through the MSI firmware power limits (they apply while the `performance` power profile is active), switches the `power-profiles-daemon` profile, and manages the battery charge limit, controller options, fan presets, and display settings from Steam's Quick Access Menu. An upstream `ryzenadj` binary can optionally be downloaded as an alternative TDP backend.
 
 > [!NOTE]
-> Early release (0.7.0), written for the MSI Claw A8 and not yet tested on other devices.
+> Stable release (1.0.0), written for the MSI Claw A8 and not yet tested on other devices.
 
 > [!IMPORTANT]
 > TDP, CPU, and GPU controls stay locked while another TDP tool (SimpleDeckyTDP, PowerTools, ClawDeck, hhd, PowerStation) is active, so two tools never fight over the same limits.

@@ -214,6 +214,8 @@ export interface UpdateState {
   error: string | null;
   check_updates: boolean;
   release_url: string | null;
+  release_notes: string | null;
+  release_notes_version: string | null;
 }
 
 export interface ClawState {

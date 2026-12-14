@@ -79,12 +79,14 @@ class Controller:
         self._epp_logged: str | None = None
         self._cores_written = False
         self._freq_written = False
+        self._local_notes_ver, self._local_notes = updater.local_changelog(self.plugin_dir)
         self._update: dict = {
             "latest": None,
             "available": False,
             "download_url": None,
             "digest": None,
             "release_url": None,
+            "release_notes": None,
             "installed_version": None,
             "error": None,
         }
@@ -1317,6 +1319,7 @@ class Controller:
 
     # ---- self-updater ---------------------------------------------------
     def _update_state(self) -> dict:
+        notes = self._update.get("release_notes")
         return {
             "current": self.version,
             "latest": self._update["latest"],
@@ -1325,6 +1328,8 @@ class Controller:
             "error": self._update["error"],
             "check_updates": self.s.get("check_updates"),
             "release_url": self._update["release_url"],
+            "release_notes": notes or self._local_notes,
+            "release_notes_version": (self._update.get("latest") if notes else self._local_notes_ver) or self.version,
         }
 
     @_guard
