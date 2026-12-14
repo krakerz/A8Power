@@ -216,3 +216,99 @@ def test_manager_update_flow_and_restart(dev, monkeypatch, tmp_path):
     rst = ctrl.restart_decky()
     assert rst["ok"] is True
     assert spawned == [["sh", "-c", "sleep 0.5 && systemctl restart plugin_loader"]]
+
+
+def test_check_extracts_release_notes(monkeypatch):
+    payload_same = json.dumps(
+        {
+            "tag_name": "v0.4.0",
+            "html_url": "https://github.com/krakerz/A8Power/releases/tag/v0.4.0",
+            "body": "  ### Fixed\n- Bug fix  \n",
+            "assets": [],
+        }
+    ).encode()
+    monkeypatch.setattr(sysio, "download", lambda url, timeout=15, max_bytes=None: payload_same)
+    res = updater.check("0.4.0")
+    assert res["available"] is False
+    assert res["release_notes"] == "### Fixed\n- Bug fix"
+
+    payload_missing_asset = json.dumps(
+        {
+            "tag_name": "v0.5.0",
+            "body": "Notes for 0.5.0",
+            "assets": [],
+        }
+    ).encode()
+    monkeypatch.setattr(sysio, "download", lambda url, timeout=15, max_bytes=None: payload_missing_asset)
+    res_no_asset = updater.check("0.4.0")
+    assert res_no_asset["available"] is False
+    assert res_no_asset["release_notes"] == "Notes for 0.5.0"
+
+    payload_new = json.dumps(
+        {
+            "tag_name": "v0.5.0",
+            "body": "",
+            "assets": [
+                {
+                    "name": "A8Power-0.5.0.zip",
+                    "browser_download_url": "https://github.com/krakerz/A8Power/releases/download/v0.5.0/A8Power-0.5.0.zip",
+                }
+            ],
+        }
+    ).encode()
+    monkeypatch.setattr(sysio, "download", lambda url, timeout=15, max_bytes=None: payload_new)
+    res_new = updater.check("0.4.0")
+    assert res_new["available"] is True
+    assert res_new["release_notes"] is None
+
+
+def test_local_changelog_parsing(tmp_path):
+    assert updater.local_changelog(tmp_path) == (None, None)
+
+    (tmp_path / "CHANGELOG.md").write_text("# Changelog\n\n## [Unreleased]\n\n", encoding="utf-8")
+    assert updater.local_changelog(tmp_path) == (None, None)
+
+    (tmp_path / "CHANGELOG.md").write_text(
+        "# Changelog\n\n"
+        "## [Unreleased]\n\n"
+        "## [1.0.0] — 2026-12-14\n\n"
+        "### Added\n"
+        "- Changelog viewer.\n\n"
+        "## [0.7.0] — 2026-12-11\n\n"
+        "- Older entry.\n",
+        encoding="utf-8",
+    )
+    ver, body = updater.local_changelog(tmp_path)
+    assert ver == "1.0.0"
+    assert body == "### Added\n- Changelog viewer."
+
+
+def test_manager_state_release_notes_fallback_and_remote(dev, monkeypatch, tmp_path):
+    pdir = _setup_plugin_dir(tmp_path)
+    (pdir / "CHANGELOG.md").write_text(
+        "## [Unreleased]\n\n## [0.4.0] — 2026-12-10\n\n- Local release note.\n",
+        encoding="utf-8",
+    )
+    ctrl = Controller(str(tmp_path / "s"), str(tmp_path / "r"), str(tmp_path / "h"), plugin_dir=pdir, version="0.4.0")
+    initial = ctrl._state()["update"]
+    assert initial["release_notes"] == "- Local release note."
+    assert initial["release_notes_version"] == "0.4.0"
+
+    api_payload = json.dumps(
+        {
+            "tag_name": "v0.5.0",
+            "html_url": "https://github.com/krakerz/A8Power/releases/tag/v0.5.0",
+            "body": "### Added\n- Remote release note.",
+            "assets": [
+                {
+                    "name": "A8Power-0.5.0.zip",
+                    "browser_download_url": "https://github.com/krakerz/A8Power/releases/download/v0.5.0/A8Power-0.5.0.zip",
+                }
+            ],
+        }
+    ).encode()
+    monkeypatch.setattr(sysio, "download", lambda url, timeout=60, max_bytes=None: api_payload)
+    chk = ctrl.check_update()
+    assert chk["ok"] is True
+    assert chk["state"]["update"]["release_notes"] == "### Added\n- Remote release note."
+    assert chk["state"]["update"]["release_notes_version"] == "0.5.0"
