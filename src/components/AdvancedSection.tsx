@@ -69,6 +69,106 @@ function InstallConfirm(props: { state: ClawState; onOK: () => void; closeModal?
   );
 }
 
+function renderInline(text: string): React.ReactNode[] {
+  const tokens: React.ReactNode[] = [];
+  const re = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[([^\]]+)\]\([^)]+\))/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) tokens.push(text.slice(last, m.index));
+    const tok = m[0];
+    if (tok.startsWith("`")) {
+      tokens.push(
+        <code
+          key={m.index}
+          style={{
+            fontFamily: "monospace",
+            fontSize: "0.92em",
+            padding: "1px 4px",
+            borderRadius: 3,
+            background: "rgba(255,255,255,0.1)",
+          }}
+        >
+          {tok.slice(1, -1)}
+        </code>,
+      );
+    } else if (tok.startsWith("**")) {
+      tokens.push(<strong key={m.index}>{tok.slice(2, -2)}</strong>);
+    } else if (tok.startsWith("*")) {
+      tokens.push(<em key={m.index}>{tok.slice(1, -1)}</em>);
+    } else if (m[2]) {
+      tokens.push(m[2]);
+    }
+    last = re.lastIndex;
+  }
+  if (last < text.length) tokens.push(text.slice(last));
+  return tokens;
+}
+
+function MarkdownBody({ text }: { text: string }) {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const blocks: React.ReactNode[] = [];
+  let bullets: string[] = [];
+
+  const flushBullets = (key: number) => {
+    if (!bullets.length) return;
+    blocks.push(
+      <ul key={`ul-${key}`} style={{ margin: "4px 0 8px", paddingLeft: 18 }}>
+        {bullets.map((b, i) => (
+          <li key={i} style={{ marginBottom: 4 }}>
+            {renderInline(b)}
+          </li>
+        ))}
+      </ul>,
+    );
+    bullets = [];
+  };
+
+  lines.forEach((raw, idx) => {
+    const line = raw.trim();
+    if (!line) {
+      flushBullets(idx);
+      return;
+    }
+    const bullet = line.match(/^[-*]\s+(.+)$/);
+    if (bullet) {
+      bullets.push(bullet[1]);
+      return;
+    }
+    flushBullets(idx);
+    const heading = line.match(/^(#{1,4})\s+(.+)$/);
+    if (heading) {
+      const level = heading[1].length;
+      blocks.push(
+        <div
+          key={`h-${idx}`}
+          style={{
+            fontWeight: 600,
+            fontSize: level <= 2 ? 15 : 13.5,
+            marginTop: blocks.length ? 10 : 0,
+            marginBottom: 4,
+          }}
+        >
+          {renderInline(heading[2])}
+        </div>,
+      );
+      return;
+    }
+    blocks.push(
+      <p key={`p-${idx}`} style={{ margin: "0 0 6px" }}>
+        {renderInline(line)}
+      </p>,
+    );
+  });
+  flushBullets(lines.length);
+
+  return (
+    <div style={{ maxHeight: 360, overflowY: "auto", fontSize: 13, lineHeight: 1.45, textAlign: "left" }}>
+      {blocks}
+    </div>
+  );
+}
+
 export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) {
   const [updateBusy, setUpdateBusy] = useState<"checking" | "updating" | "restarting" | null>(null);
   const r = state.backend.ryzenadj;
@@ -360,10 +460,13 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
                   strTitle={`Changelog — v${upd.release_notes_version ?? upd.current}`}
                   strOKButtonText="Close"
                   strDescription={
-                    <div style={{ whiteSpace: "pre-wrap", maxHeight: 360, overflowY: "auto", fontSize: 13 }}>
-                      {upd.release_notes ??
-                        "No changelog available. Check for updates to fetch the latest release notes."}
-                    </div>
+                    upd.release_notes ? (
+                      <MarkdownBody text={upd.release_notes} />
+                    ) : (
+                      <div style={{ fontSize: 13 }}>
+                        No changelog available. Check for updates to fetch the latest release notes.
+                      </div>
+                    )
                   }
                 />,
               )

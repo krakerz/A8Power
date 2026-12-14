@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [1.0.1] — 2026-12-14
+
+### Fixed
+- The in-plugin changelog popup now formats Markdown headings, lists, bold text, and inline code instead of showing raw symbols.
+
 ## [1.0.0] — 2026-12-14
 
 ### Added
