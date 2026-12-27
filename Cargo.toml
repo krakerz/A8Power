@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = ["crates/a8power-desktop"]
+
+[workspace.package]
+version = "1.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/krakerz/A8Power"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"

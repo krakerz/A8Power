@@ -138,10 +138,10 @@ jobs:
             dist-release/A8Power-${{ steps.version.outputs.version }}.zip
 
   # PRs only restore main's cache. When main reused a PR build it compiled
-  # nothing, so refresh the cache here, but only if its key is missing.
+  # nothing, so refresh the cache here after the release, only if missing.
   warm-cache:
-    needs: find-build
-    if: needs.find-build.outputs.run-id != ''
+    needs: [find-build, release]
+    if: ${{ !cancelled() && needs.find-build.outputs.run-id != '' && needs.release.result == 'success' }}
     permissions:
       contents: read
     uses: ./.github/workflows/ci-build.yml

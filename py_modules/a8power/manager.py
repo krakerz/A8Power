@@ -1,12 +1,14 @@
 import copy
 import functools
+import hashlib
 import json
 import logging
+import re
 import threading
 from pathlib import Path
 
-from . import abm, battery, bootvrr, controller, cpugpu, epp, fan, info, inputplumber, interlock, ppd, ppt, rgb, ryzenadj, scx, sysio, updater, vrr
-from .settings import DEFAULTS, Settings, new_profile
+from . import abm, battery, bootvrr, controller, cpugpu, epp, fan, info, input_profiles, inputplumber, interlock, ppd, ppt, rgb, ryzenadj, scx, session, sysio, updater, vrr
+from .settings import DEFAULTS, Settings, new_desktop_preset, new_profile
 
 MODES = ("eco", "balanced", "performance", "custom")
 LOCKABLE = ("performance", "custom")
@@ -71,6 +73,10 @@ class Controller:
         self.version = version or self._read_version()
         self.active_game: dict | None = None
         self.notice: str | None = None
+        self._proc_root = Path("/proc")
+        self._last_session_mode: str | None = None
+        self._matched_preset_key: str | None = None
+        self._matched_process: str | None = None
         self._expected_ppd: str | None = None
         self._last_ac = battery.ac_online()
         self._last_clocks = sysio.clocks()
@@ -79,6 +85,11 @@ class Controller:
         self._epp_logged: str | None = None
         self._cores_written = False
         self._freq_written = False
+        self._custom_input_profile_active = False
+        self._overlay_open: bool = False
+        self._auto_controller_profile: str | None = None
+        self._auto_controller_process: str | None = None
+        self._applied_controller_sig: str | None = None
         self._local_notes_ver, self._local_notes = updater.local_changelog(self.plugin_dir)
         self._update: dict = {
             "latest": None,
@@ -99,16 +110,125 @@ class Controller:
             return "0.0.0"
 
     # ---- profiles -------------------------------------------------------
+    def _in_gamescope(self) -> bool:
+        return session.is_steam_gamemode(self._proc_root)
+
+    def _steam_active(self) -> bool:
+        return self._in_gamescope() or session.is_steam_running(self._proc_root)
+
     def _profiles(self) -> dict:
         return self.s.get("profiles")
 
+    def _desktop_state_raw(self) -> dict:
+        dp = self.s.get("desktop_profiles")
+        if not isinstance(dp, dict):
+            dp = {"active": "default", "presets": {"default": new_desktop_preset("Desktop", hue=0)}}
+            self.s.data["desktop_profiles"] = dp
+        presets = dp.get("presets")
+        if not isinstance(presets, dict):
+            presets = {"default": new_desktop_preset("Desktop", hue=0)}
+            dp["presets"] = presets
+        if "default" not in presets or not isinstance(presets["default"], dict):
+            presets["default"] = new_desktop_preset("Desktop", hue=0)
+        if not isinstance(dp.get("active"), str) or dp["active"] not in presets:
+            dp["active"] = "default"
+        return dp
+
+    def _desktop_presets(self) -> dict:
+        return self._desktop_state_raw()["presets"]
+
+    def _controller_profiles_raw(self) -> dict:
+        store = input_profiles.normalize_store(self.s.get("desktop_controller_profiles"))
+        self.s.data["desktop_controller_profiles"] = store
+        return store
+
+    def _effective_controller_profile_key(self, store: dict | None = None) -> str:
+        st = store if store is not None else self._controller_profiles_raw()
+        if not self._steam_active() and self._auto_controller_profile in st["profiles"]:
+            return self._auto_controller_profile
+        return st["active"]
+
+    def _desktop_controller_owns_paddles(self) -> bool:
+        if self._steam_active() or not inputplumber.read_state()["available"]:
+            return False
+        store = self._controller_profiles_raw()
+        eff = self._effective_controller_profile_key(store)
+        buttons = (store["profiles"].get(eff) or {}).get("buttons") or {}
+        return buttons.get("m1", "default") != "default" or buttons.get("m2", "default") != "default"
+
+    def _ensure_paddle_keys(self) -> None:
+        dev_path = controller.device()
+        if dev_path is None:
+            return
+        for btn, desired in (("m1", "KEY_RIGHTBRACE"), ("m2", "KEY_LEFTBRACE")):
+            try:
+                if controller.button(dev_path, btn) != desired:
+                    controller.set_button(dev_path, btn, desired)
+            except OSError as exc:
+                self.log.warning("failed to set %s to %s: %s", btn, desired, exc)
+
+    def _sync_controller_profile(self, force: bool = False) -> str | None:
+        if not inputplumber.read_state()["available"]:
+            return None
+        if self._steam_active() or self._overlay_open:
+            if self._applied_controller_sig != "default":
+                err = inputplumber.load_default_profile()
+                if not err:
+                    if self._steam_active() and self._applied_controller_sig not in (None, "default"):
+                        self.log.info("Steam active; restored default InputPlumber profile")
+                    self._applied_controller_sig = "default"
+                return err
+            return None
+        store = self._controller_profiles_raw()
+        eff = self._effective_controller_profile_key(store)
+        profile = store["profiles"][eff]
+        if eff == "default" and input_profiles.is_passthrough(profile):
+            if force or self._applied_controller_sig != "default":
+                err = inputplumber.load_default_profile()
+                if not err:
+                    self._applied_controller_sig = "default"
+                return err
+            return None
+        yaml_text = input_profiles.render_profile_yaml(profile)
+        sig = hashlib.sha256(yaml_text.encode("utf-8")).hexdigest()
+        if not force and self._applied_controller_sig == sig:
+            return None
+        buttons = profile.get("buttons") or {}
+        if buttons.get("m1", "default") != "default" or buttons.get("m2", "default") != "default":
+            self._ensure_paddle_keys()
+        path = input_profiles.write_profile_yaml(eff, profile)
+        err = inputplumber.load_profile_path(str(path))
+        if not err:
+            self._applied_controller_sig = sig
+        return err
+
+    def _refresh_desktop_match(self, running: set[str] | None = None) -> set[str] | None:
+        if self._in_gamescope():
+            self._matched_preset_key = None
+            self._matched_process = None
+            return None
+        procs = running if running is not None else session.running_process_names(self._proc_root)
+        self._matched_preset_key, self._matched_process = session.match_preset(self._desktop_presets(), procs)
+        return procs
+
     def _resolved_key(self) -> str:
+        if not self._in_gamescope():
+            dp = self._desktop_state_raw()
+            presets = dp["presets"]
+            if self._matched_preset_key and self._matched_preset_key in presets:
+                return self._matched_preset_key
+            active = dp.get("active")
+            if active in presets:
+                return active
+            return "default"
         game = self.active_game
         if self.s.get("per_game_profiles") and game and game["appid"] in self._profiles():
             return game["appid"]
         return "default"
 
     def _base(self) -> dict:
+        if not self._in_gamescope():
+            return self._desktop_presets()[self._resolved_key()]
         return self._profiles()[self._resolved_key()]
 
     def _resolve(self, ac: bool | None) -> dict:
@@ -123,16 +243,19 @@ class Controller:
 
     def _edit_profile(self) -> dict:
         """Profile that Power edits go into; creates the game / plugged-in profile on first change."""
-        game = self.active_game
-        profiles = self._profiles()
-        if self.s.get("per_game_profiles") and game:
-            if game["appid"] not in profiles:
-                base = {**copy.deepcopy(profiles["default"]), "name": game.get("name")}
-                base.pop("ac", None)
-                profiles[game["appid"]] = base
-            base = profiles[game["appid"]]
+        if not self._in_gamescope():
+            base = self._desktop_presets()[self._resolved_key()]
         else:
-            base = profiles["default"]
+            game = self.active_game
+            profiles = self._profiles()
+            if self.s.get("per_game_profiles") and game:
+                if game["appid"] not in profiles:
+                    base = {**copy.deepcopy(profiles["default"]), "name": game.get("name")}
+                    base.pop("ac", None)
+                    profiles[game["appid"]] = base
+                base = profiles[game["appid"]]
+            else:
+                base = profiles["default"]
         if self.s.get("ac_profiles") and battery.ac_online():
             if not base.get("ac"):
                 base["ac"] = {k: copy.deepcopy(base[k]) if k in base else v for k, v in new_profile().items()}
@@ -425,15 +548,16 @@ class Controller:
                         self.s.set(rumble_changed=bool(want))
                 except OSError as exc:
                     errors.append(f"Could not set the rumble strength: {exc}")
-        for name, value in self.s.get("buttons").items():
-            current = controller.button(path, name) if value else None
-            if current is None or current == value:
-                continue
-            try:
-                controller.set_button(path, name, value)
-                self.log.info("button %s -> %s (was %s)", name, value, current)
-            except OSError as exc:
-                errors.append(f"Could not remap {name.upper()}: {exc}")
+        if not self._desktop_controller_owns_paddles():
+            for name, value in self.s.get("buttons").items():
+                current = controller.button(path, name) if value else None
+                if current is None or current == value:
+                    continue
+                try:
+                    controller.set_button(path, name, value)
+                    self.log.info("button %s -> %s (was %s)", name, value, current)
+                except OSError as exc:
+                    errors.append(f"Could not remap {name.upper()}: {exc}")
         return errors[0] if errors else None
 
     def _rgb_locked_by(self) -> str | None:
@@ -545,6 +669,9 @@ class Controller:
                 updater.clean_up_previous(self.plugin_dir)
             except Exception:
                 self.log.exception("startup update cleanup failed")
+            cur_mode = "game" if self._in_gamescope() else "desktop"
+            self._refresh_desktop_match()
+            self._last_session_mode = cur_mode
             self._finish_full_once()
             for name, step in (
                 ("power", self._apply),
@@ -575,6 +702,36 @@ class Controller:
         resumed = (boot - self._last_clocks[1]) - (mono - self._last_clocks[0]) > RESUME_JUMP_S
         self._last_clocks = (mono, boot)
         self._finish_full_once()
+        prev_mode = self._last_session_mode
+        prev_key = None if prev_mode is None else self._resolved_key()
+        cur_mode = "game" if self._in_gamescope() else "desktop"
+        if self._steam_active() and self._custom_input_profile_active:
+            st = inputplumber.read_profile_state(steam_running=True)
+            if st["available"] and st["current"] == "mouse":
+                err = inputplumber.set_profile("gamepad")
+                if err:
+                    self.log.warning("failed to restore InputPlumber gamepad profile: %s", err)
+                else:
+                    self.log.info("Steam started; restored InputPlumber gamepad profile")
+            self._custom_input_profile_active = False
+        running = self._refresh_desktop_match()
+        if self._steam_active():
+            self._auto_controller_profile = None
+            self._auto_controller_process = None
+        else:
+            procs = running if running is not None else session.running_process_names(self._proc_root)
+            cstore = self._controller_profiles_raw()
+            self._auto_controller_profile, self._auto_controller_process = session.match_preset(cstore["profiles"], procs)
+        err = self._sync_controller_profile()
+        if err:
+            self.log.warning("controller profile sync: %s", err)
+        self._last_session_mode = cur_mode
+        cur_key = self._resolved_key()
+        if (prev_mode is not None and cur_mode != prev_mode) or (cur_mode == "desktop" and prev_key != cur_key):
+            self.log.info("re-applying after session/preset change (%s:%s -> %s:%s)", prev_mode, prev_key, cur_mode, cur_key)
+            err = self._apply()
+            if err:
+                self.log.warning("re-apply after session/preset change: %s", err)
         current = ppd.get_profile()
         if current and self._expected_ppd and current != self._expected_ppd:
             self._expected_ppd = current
@@ -791,6 +948,7 @@ class Controller:
             "buttons_original": {n: original.get(n) for n in controller.BUTTONS},
             "options": controller.options(path) if path else [],
             "emulation": {**inputplumber.read_state(), "saved": self.s.get("controller_target")},
+            "input_profile": inputplumber.read_profile_state(steam_running=self._steam_active()),
         }
 
     def _rgb_state(self) -> dict:
@@ -828,6 +986,55 @@ class Controller:
             "auto_value": epp.PPD_EPP.get(PPD_FOR_MODE.get(mode or "", "")),
         }
 
+    def _desktop_profiles_state(self) -> dict:
+        dp = self._desktop_state_raw()
+        presets = dp["presets"]
+        in_game = self._in_gamescope()
+        ordered = ["default"] + sorted(k for k in presets if k != "default")
+        return {
+            "active": dp["active"],
+            "effective": self._matched_preset_key if (not in_game and self._matched_preset_key in presets) else dp["active"],
+            "matched_process": self._matched_process if not in_game else None,
+            "presets": [
+                {
+                    "key": k,
+                    "name": presets[k].get("name") or k,
+                    "hue": int(presets[k].get("hue") or 0) % 8,
+                    "mode": presets[k].get("mode"),
+                    "pl1": int((presets[k].get("custom") or {}).get("pl1") or 15),
+                    "pl2": (presets[k].get("custom") or {}).get("pl2"),
+                    "pl3": (presets[k].get("custom") or {}).get("pl3"),
+                    "process_names": list(presets[k].get("process_names") or []),
+                    "has_ac": bool(presets[k].get("ac")),
+                }
+                for k in ordered
+            ],
+        }
+
+    def _desktop_controller_profiles_state(self) -> dict:
+        store = self._controller_profiles_raw()
+        profiles = store["profiles"]
+        eff = self._effective_controller_profile_key(store)
+        steam_running = self._steam_active()
+        ordered = ["default", "mouse"] + sorted(k for k in profiles if k not in ("default", "mouse"))
+        ip_state = inputplumber.read_state()
+        return {
+            "available": bool(ip_state["available"]),
+            "steam_running": steam_running,
+            "overlay_open": self._overlay_open,
+            "active": store["active"],
+            "effective": eff,
+            "auto_matched": None if steam_running else self._auto_controller_profile,
+            "auto_process": None if steam_running else self._auto_controller_process,
+            "profiles": [{"key": k, **copy.deepcopy(profiles[k])} for k in ordered if k in profiles],
+            "left_stick_options": [{"id": i, "label": l} for i, l in input_profiles.LEFT_STICK_MODES],
+            "right_stick_options": [{"id": i, "label": l} for i, l in input_profiles.RIGHT_STICK_MODES],
+            "dpad_options": [{"id": i, "label": l} for i, l in input_profiles.DPAD_MODES],
+            "button_slots": [{"id": i, "label": l} for i, l, _ in input_profiles.BUTTON_SLOTS],
+            "action_options": [{"id": i, "label": l, "category": c} for i, l, c, _ in input_profiles.BUTTON_ACTIONS],
+            "action_categories": [{"id": i, "label": l} for i, l in input_profiles.ACTION_CATEGORIES],
+        }
+
     def _state(self) -> dict:
         prof = self._profile()
         profiles = self._profiles()
@@ -840,6 +1047,12 @@ class Controller:
         ]
         end = battery.read_limit()
         return {
+            "session_mode": "game" if self._in_gamescope() else "desktop",
+            "live_power_w": info.power(),
+            "desktop_profiles": self._desktop_profiles_state(),
+            "desktop_controller_profiles": self._desktop_controller_profiles_state(),
+            "desktop_overlay": session.overlay_status(self.plugin_dir, self.decky_home, self._proc_root),
+            "running_apps": session.running_desktop_apps(self._proc_root),
             "mode": mode,
             "mode_saved": prof["mode"] is not None,
             "ppd": current_ppd,
@@ -1154,6 +1367,16 @@ class Controller:
         return None
 
     @_guard
+    def set_controller_profile(self, profile: str):
+        if self._steam_active():
+            return "Steam is running; Steam Input manages the controller"
+        err = inputplumber.set_profile(profile)
+        if err:
+            return err
+        self._custom_input_profile_active = profile == "mouse"
+        return None
+
+    @_guard
     def set_cpu_gpu(self, key: str, value):
         """key: cpu_boost (bool|None), smt (bool|None) or gpu ({mode, min, max})."""
         owner = self._locked_by()
@@ -1317,9 +1540,232 @@ class Controller:
     def set_scx(self, scheduler: str | None, mode: str | None = None):
         return scx.apply(scheduler, mode)
 
+    # ---- desktop presets & overlay --------------------------------------
+    @_guard
+    def select_desktop_preset(self, key: str):
+        dp = self._desktop_state_raw()
+        if key not in dp["presets"]:
+            return "No such desktop preset"
+        dp["active"] = key
+        self.s.save()
+        self._refresh_desktop_match()
+        return self._apply() if not self._in_gamescope() else None
+
+    @_guard
+    def save_desktop_preset(
+        self,
+        key: str | None,
+        name: str,
+        hue: int = 0,
+        process_names: list[str] | None = None,
+    ):
+        clean_name = str(name or "").strip()
+        if not clean_name:
+            return "Preset name cannot be empty"
+        if len(clean_name) > 40:
+            return "Preset name must be 40 characters or fewer"
+        rules = session.clean_process_names(process_names)
+        dp = self._desktop_state_raw()
+        presets = dp["presets"]
+        hue_idx = int(hue or 0) % 8
+
+        if not key:
+            slug = re.sub(r"[^a-z0-9]+", "-", clean_name.lower()).strip("-") or "preset"
+            candidate = slug
+            suffix = 2
+            while candidate in presets:
+                candidate = f"{slug}-{suffix}"
+                suffix += 1
+            cloned = copy.deepcopy(self._base())
+            cloned.pop("ac", None)
+            cloned["name"] = clean_name
+            cloned["hue"] = hue_idx
+            cloned["process_names"] = rules
+            presets[candidate] = cloned
+            dp["active"] = candidate
+            key = candidate
+        else:
+            if key not in presets:
+                return "No such desktop preset"
+            presets[key]["name"] = clean_name
+            presets[key]["hue"] = hue_idx
+            presets[key]["process_names"] = rules
+
+        self.s.save()
+        self._refresh_desktop_match()
+        if not self._in_gamescope():
+            err = self._apply()
+            if err:
+                return err
+        return {"preset_key": key}
+
+    @_guard
+    def delete_desktop_preset(self, key: str):
+        if key == "default":
+            return "Cannot delete the default preset"
+        dp = self._desktop_state_raw()
+        presets = dp["presets"]
+        if key not in presets:
+            return "No such desktop preset"
+        del presets[key]
+        if dp["active"] == key:
+            dp["active"] = "default"
+        self.s.save()
+        self._refresh_desktop_match()
+        return self._apply() if not self._in_gamescope() else None
+
+    @_guard
+    def set_desktop_overlay(self, enabled: bool):
+        if not isinstance(enabled, bool):
+            return "Enabled must be a boolean"
+        return session.set_overlay_enabled(enabled, self.plugin_dir, self.decky_home, self._proc_root)
+
+    # ---- desktop controller profiles -----------------------------------
+    @_guard
+    def set_overlay_open(self, open_flag: bool):
+        self._overlay_open = bool(open_flag)
+        return self._sync_controller_profile()
+
+    @_guard
+    def select_controller_profile(self, key: str):
+        if self._steam_active():
+            return "Steam is running; Steam Input manages the controller"
+        store = self._controller_profiles_raw()
+        if key not in store["profiles"]:
+            return "No such controller profile"
+        store["active"] = key
+        self._auto_controller_profile = None
+        self._auto_controller_process = None
+        self.s.save()
+        return self._sync_controller_profile(force=True)
+
+    @_guard
+    def save_controller_profile(
+        self,
+        key: str | None,
+        name: str,
+        process_names: list[str] | None = None,
+        base_key: str | None = None,
+    ):
+        clean_name = str(name or "").strip()
+        if not clean_name:
+            return "Profile name cannot be empty"
+        if len(clean_name) > 40:
+            return "Profile name must be 40 characters or fewer"
+        rules = session.clean_process_names(process_names)
+        store = self._controller_profiles_raw()
+        profiles = store["profiles"]
+
+        if not key:
+            slug = re.sub(r"[^a-z0-9]+", "-", clean_name.lower()).strip("-") or "profile"
+            candidate = slug
+            suffix = 2
+            while candidate in profiles:
+                candidate = f"{slug}-{suffix}"
+                suffix += 1
+            if base_key and base_key in profiles:
+                cloned = copy.deepcopy(profiles[base_key])
+            else:
+                cloned = input_profiles.builtin_default()
+            cloned["name"] = clean_name
+            cloned["builtin"] = False
+            cloned["process_names"] = rules
+            profiles[candidate] = cloned
+            store["active"] = candidate
+            key = candidate
+        else:
+            if key not in profiles:
+                return "No such controller profile"
+            profiles[key]["name"] = clean_name
+            profiles[key]["process_names"] = rules
+
+        self.s.save()
+        if not self._steam_active():
+            self._auto_controller_profile, self._auto_controller_process = session.match_preset(
+                profiles, session.running_process_names(self._proc_root)
+            )
+        err = self._sync_controller_profile()
+        if err:
+            return err
+        return {"profile_key": key}
+
+    @_guard
+    def delete_controller_profile(self, key: str):
+        store = self._controller_profiles_raw()
+        profiles = store["profiles"]
+        if key not in profiles:
+            return "No such controller profile"
+        if profiles[key].get("builtin"):
+            return "Built-in profiles cannot be deleted"
+        del profiles[key]
+        if store["active"] == key:
+            store["active"] = "default"
+        if self._auto_controller_profile == key:
+            self._auto_controller_profile = None
+            self._auto_controller_process = None
+        self.s.save()
+        return self._sync_controller_profile()
+
+    @_guard
+    def reset_controller_profile(self, key: str):
+        store = self._controller_profiles_raw()
+        profiles = store["profiles"]
+        if key not in profiles:
+            return "No such controller profile"
+        if key == "default":
+            profiles[key] = input_profiles.builtin_default()
+        elif key == "mouse":
+            profiles[key] = input_profiles.builtin_mouse()
+        else:
+            fresh = input_profiles.builtin_default()
+            fresh["name"] = profiles[key]["name"]
+            fresh["builtin"] = False
+            fresh["process_names"] = list(profiles[key].get("process_names") or [])
+            profiles[key] = fresh
+        self.s.save()
+        return self._sync_controller_profile(force=True)
+
+    @_guard
+    def set_controller_mapping(self, key: str, slot: str, value: str):
+        store = self._controller_profiles_raw()
+        profiles = store["profiles"]
+        if key not in profiles:
+            return "No such controller profile"
+        prof = profiles[key]
+        if slot == "left_stick":
+            if value not in input_profiles.LEFT_STICK_IDS:
+                return f"Unknown left stick mode {value}"
+            prof["left_stick"] = value
+        elif slot == "right_stick":
+            if value not in input_profiles.RIGHT_STICK_IDS:
+                return f"Unknown right stick mode {value}"
+            prof["right_stick"] = value
+        elif slot == "dpad":
+            if value not in input_profiles.DPAD_IDS:
+                return f"Unknown D-pad mode {value}"
+            prof["dpad"] = value
+        elif slot == "mouse_sensitivity":
+            if isinstance(value, bool):
+                return f"Invalid mouse sensitivity {value}"
+            try:
+                sens = int(value)
+            except (TypeError, ValueError):
+                return f"Invalid mouse sensitivity {value}"
+            prof["mouse_sensitivity"] = input_profiles.clamp_mouse_sensitivity(sens)
+        else:
+            if slot not in input_profiles.BUTTON_SLOT_IDS:
+                return f"Unknown controller slot {slot}"
+            if not input_profiles.is_valid_action(value):
+                return f"Unknown button action {value}"
+            prof["buttons"][slot] = value
+        self.s.save()
+        return self._sync_controller_profile()
+
     # ---- self-updater ---------------------------------------------------
     def _update_state(self) -> dict:
         notes = self._update.get("release_notes")
+        targets = updater.discover_targets(self.plugin_dir, self.decky_home, self.version)
+        _min_ver, drift = updater.effective_version_info(targets, self.version)
         return {
             "current": self.version,
             "latest": self._update["latest"],
@@ -1330,12 +1776,16 @@ class Controller:
             "release_url": self._update["release_url"],
             "release_notes": notes or self._local_notes,
             "release_notes_version": (self._update.get("latest") if notes else self._local_notes_ver) or self.version,
+            "targets": [t["kind"] for t in targets],
+            "version_drift": drift,
         }
 
     @_guard
     def check_update(self, silent: bool = False):
+        targets = updater.discover_targets(self.plugin_dir, self.decky_home, self.version)
+        min_ver, drift = updater.effective_version_info(targets, self.version)
         try:
-            res = updater.check(self.version)
+            res = updater.check(min_ver, version_drift=drift)
         except Exception as exc:
             if not silent:
                 self._update["error"] = str(exc)
@@ -1348,9 +1798,11 @@ class Controller:
 
     @_guard
     def apply_update(self):
+        targets = updater.discover_targets(self.plugin_dir, self.decky_home, self.version)
+        min_ver, drift = updater.effective_version_info(targets, self.version)
         if not self._update.get("download_url"):
             try:
-                res = updater.check(self.version)
+                res = updater.check(min_ver, version_drift=drift)
             except Exception as exc:
                 self._update["error"] = str(exc)
                 return str(exc)
@@ -1359,7 +1811,13 @@ class Controller:
         if not dl_url:
             return "No update available"
         try:
-            updater.install(dl_url, self.plugin_dir, self._update.get("digest"))
+            updater.install(
+                dl_url,
+                self.plugin_dir,
+                self._update.get("digest"),
+                targets=[t["path"] for t in targets],
+            )
+            updater.notify_updated_services(targets, self.decky_home)
         except Exception as exc:
             self._update["error"] = str(exc)
             return str(exc)

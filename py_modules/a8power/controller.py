@@ -43,7 +43,8 @@ def options(path: str) -> list[str]:
 
 
 def button(path: str, name: str) -> str | None:
-    return sysio.read(f"{path}/button_{name}")
+    val = sysio.read(f"{path}/button_{name}")
+    return "DISABLED" if val == "(not set)" else val
 
 
 def set_button(path: str, name: str, value: str) -> None:

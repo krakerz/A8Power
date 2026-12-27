@@ -206,6 +206,36 @@ export interface ScxState {
   default_mode: string | null;
 }
 
+export type SessionMode = "game" | "desktop";
+
+export interface DesktopPresetSummary {
+  key: string;
+  name: string;
+  hue: number;
+  mode: Mode | null;
+  pl1: number;
+  pl2: number | null;
+  pl3: number | null;
+  process_names: string[];
+  has_ac: boolean;
+}
+
+export interface DesktopProfilesState {
+  active: string;
+  effective: string;
+  matched_process: string | null;
+  presets: DesktopPresetSummary[];
+}
+
+export interface DesktopOverlayState {
+  supported: boolean;
+  binary_present: boolean;
+  autostart: boolean;
+  running: boolean;
+  targets: ("decky" | "desktop")[];
+  qam_shortcut: string;
+}
+
 export interface UpdateState {
   current: string;
   latest: string | null;
@@ -216,6 +246,8 @@ export interface UpdateState {
   release_url: string | null;
   release_notes: string | null;
   release_notes_version: string | null;
+  targets?: ("decky" | "desktop")[];
+  version_drift?: boolean;
 }
 
 export interface ClawState {
@@ -249,6 +281,10 @@ export interface ClawState {
   active_game: { appid: string; name: string | null } | null;
   active_profile_key: string;
   game_profiles: { appid: string; name: string | null }[];
+  session_mode?: SessionMode;
+  live_power_w?: number | null;
+  desktop_profiles?: DesktopProfilesState;
+  desktop_overlay?: DesktopOverlayState;
   backend: { name: "firmware" | "ryzenadj"; ryzenadj: RyzenadjInfo };
   ac: boolean | null;
   battery: BatteryState;
@@ -292,5 +328,12 @@ export const setScx = callable<[scheduler: string | null, mode?: string | null],
 export const checkUpdate = callable<[], Reply>("check_update");
 export const applyUpdate = callable<[], Reply>("apply_update");
 export const restartDecky = callable<[], Reply>("restart_decky");
+export const selectDesktopPreset = callable<[key: string], Reply>("select_desktop_preset");
+export const saveDesktopPreset = callable<
+  [key: string | null, name: string, hue?: number, process_names?: string[]],
+  Reply<{ preset_key?: string }>
+>("save_desktop_preset");
+export const deleteDesktopPreset = callable<[key: string], Reply>("delete_desktop_preset");
+export const setDesktopOverlay = callable<[enabled: boolean], Reply>("set_desktop_overlay");
 
 export const getVersion = callable<[], string>("get_version");

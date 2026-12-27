@@ -311,3 +311,14 @@ def test_no_loader(dev, boot):
 def test_status_keys_for_systemd_boot(dev, boot):
     st = bootvrr.status()
     assert st["first_boot"] == "oneshot" and st["experimental"] is False and st["loader"] == "systemd-boot"
+
+
+def test_remove_then_reinstall_while_booted_into_vrr_entry(dev, boot):
+    assert bootvrr.install() is None
+    boot.efi("LoaderEntrySelected", "a8power-vrr.conf")
+    dev.put(f"{ENTRIES}/linux-cachyos-deckify-fallback.conf", DECKY_ENTRY.replace("Deckify", "Deckify Fallback"))
+    assert bootvrr.remove() is None
+    assert not boot.files()
+    assert bootvrr.install() is None
+    assert boot.files()
+    assert f"from {BASE}." in boot.entry()

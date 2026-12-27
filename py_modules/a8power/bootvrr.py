@@ -10,6 +10,7 @@ Backends in BACKENDS (first whose detect() is true wins) implement detect, probl
 and the attrs name and experimental.
 """
 
+import os
 import re
 
 from . import bootgrub, bootlimine, bootostree, bootrefind, sysio, vrr
@@ -109,12 +110,44 @@ class SystemdBoot:
         found = MARKER_RE.match(text.splitlines()[0]) if text else None
         return found.group(1) if found else None
 
+    def _fallback_entry(self) -> str | None:
+        """Pick a non-VRR base entry when booted into ENTRY_ID and its marker file is gone."""
+        default = self.default()
+        if default and _conf_id(default) != ENTRY_ID:
+            cand = _conf_id(default)
+            text = self.read_entry(cand)
+            if text is not None:
+                keys = {_key(ln) for ln in text.splitlines()}
+                if "linux" in keys and "options" in keys:
+                    return cand
+        release = os.uname().release
+        candidates: list[tuple[int, int, str]] = []
+        for name in sorted(sysio.listdir(ENTRIES)):
+            if not name.endswith(".conf") or name == ENTRY_ID:
+                continue
+            text = self.read_entry(name)
+            if text is None:
+                continue
+            keys = {_key(ln) for ln in text.splitlines()}
+            if "linux" not in keys or "options" not in keys:
+                continue
+            is_fallback = 1 if "fallback" in name.lower() else 0
+            kernel_match = 0 if release and release in text else 1
+            candidates.append((is_fallback, kernel_match, name))
+        if not candidates:
+            return None
+        candidates.sort()
+        return candidates[0][2]
+
     def base_entry(self) -> str | None:
-        """The entry ours is made from: the booted one, or (when booted with ours) the one in our marker."""
+        """The entry ours is made from: the booted one, our marker's base, or a fallback non-VRR entry."""
         booted = self.booted()
         if booted and _conf_id(booted) != ENTRY_ID:
             return _conf_id(booted)
-        return self._marker_base()
+        marker = self._marker_base()
+        if marker:
+            return marker
+        return self._fallback_entry()
 
     def _render(self, base: str, connector: str | None) -> str:
         text = self.read_entry(base)

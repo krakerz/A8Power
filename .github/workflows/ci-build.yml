@@ -22,7 +22,7 @@ jobs:
     if: inputs.skip-if-cached
     runs-on: ubuntu-24.04 # pinned 2026-12
     outputs:
-      cache-hit: ${{ steps.cache.outputs.cache-hit }}
+      cache-hit: ${{ steps.cache.outputs.cache-hit == 'true' && steps.rust-cache.outputs.cache-hit == 'true' }}
     steps:
       - uses: actions/checkout@v7
       - id: cache
@@ -30,6 +30,12 @@ jobs:
         with:
           path: ~/.local/share/pnpm/store
           key: pnpm-store-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+          lookup-only: true
+      - uses: dtolnay/rust-toolchain@stable
+      - id: rust-cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
           lookup-only: true
 
   linux:
@@ -46,6 +52,13 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
+          save-if: ${{ inputs.save-cache }}
       - run: pnpm config set store-dir ~/.local/share/pnpm/store
       # Explicit restore/save instead of setup-node's cache: the built-in one
       # always saves, this keeps PRs read-only.
@@ -63,6 +76,9 @@ jobs:
       - run: pnpm exec tsc --noEmit
       - run: pip install pytest
       - run: python -m pytest -q
+      - run: cargo fmt --check
+      - run: cargo clippy --release --all-targets -q -- -D warnings
+      - run: cargo test --release
 
       - name: Build the Decky zip
         id: bundle

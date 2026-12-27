@@ -1,0 +1,28 @@
+[package]
+name = "a8power-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Desktop Mode side-overlay and system tray for A8Power on the AMD MSI Claw A8"
+
+[[bin]]
+name = "a8power-desktop"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+ab_glyph = "0.2"
+memmap2 = "0.9"
+png = "0.17"
+rustix = { version = "0.38", features = ["fs", "mm", "shm", "event", "net", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+signal-hook = "0.3"
+tiny-skia = "0.11"
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+x11rb = "0.13"
+zbus = "5"

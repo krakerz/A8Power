@@ -9,7 +9,7 @@ import shutil
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from . import sysio
+from . import session, sysio
 
 DEFAULT_API_URL = "https://api.github.com/repos/krakerz/A8Power/releases/latest"
 DOWNLOAD_PREFIX = "https://github.com/krakerz/A8Power/releases/download/"
@@ -40,7 +40,93 @@ def parse_version(raw: str) -> tuple[int, ...]:
     return tuple(int(p) for p in parts)
 
 
-def check(current_version: str) -> dict:
+def read_target_version(target_dir: Path, fallback: str = "0.0.0") -> str:
+    try:
+        data = json.loads((target_dir / "package.json").read_text(encoding="utf-8"))
+        ver = data.get("version")
+        if isinstance(ver, str) and ver.strip():
+            return ver.strip()
+    except (OSError, ValueError):
+        pass
+    return fallback
+
+
+def discover_targets(plugin_dir: Path, decky_home: str = "", fallback_version: str = "0.0.0") -> list[dict]:
+    """Discover installed A8Power targets (decky / desktop) without creating missing directories."""
+    found: list[dict] = []
+    seen: set[Path] = set()
+
+    def _add(kind: str, path: Path) -> None:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            return
+        if resolved in seen:
+            return
+        seen.add(resolved)
+        found.append({"kind": kind, "path": path, "version": read_target_version(path, fallback_version)})
+
+    if decky_home:
+        decky_candidate = Path(decky_home) / "plugins" / "A8Power"
+        if decky_candidate.is_dir() and (
+            (decky_candidate / "main.py").is_file() or (decky_candidate / "package.json").is_file()
+        ):
+            _add("decky", decky_candidate)
+
+    if (
+        plugin_dir.is_dir()
+        and plugin_dir.name == "A8Power"
+        and plugin_dir.parent.name == "plugins"
+        and (plugin_dir / "main.py").is_file()
+    ):
+        _add("decky", plugin_dir)
+
+    desktop_candidates: list[Path] = []
+    rec = session.read_install_record()
+    if rec and isinstance(rec.get("desktop_dir"), str) and rec["desktop_dir"]:
+        desktop_candidates.append(Path(rec["desktop_dir"]))
+    user = session.resolve_desktop_user(decky_home)
+    if user is not None:
+        desktop_candidates.append(user[2] / ".local" / "share" / "a8power")
+
+    for candidate in desktop_candidates:
+        if candidate.is_dir() and (
+            (candidate / "package.json").is_file()
+            or (candidate / "bin" / session.DESKTOP_BIN_NAME).is_file()
+            or (candidate / "py_modules").is_dir()
+        ):
+            _add("desktop", candidate)
+
+    if plugin_dir.is_dir() and plugin_dir.name == "a8power":
+        try:
+            if plugin_dir.resolve() not in seen:
+                _add("desktop", plugin_dir)
+        except OSError:
+            pass
+
+    if not found:
+        _add("decky", plugin_dir)
+    return found
+
+
+def effective_version_info(targets: list[dict], fallback: str) -> tuple[str, bool]:
+    """Return (lowest_version_str, version_drift_bool) across discovered targets."""
+    if not targets:
+        return (fallback, False)
+    parsed: list[tuple[tuple[int, ...], str]] = []
+    for target in targets:
+        raw = str(target.get("version") or fallback)
+        try:
+            parsed.append((parse_version(raw), raw))
+        except ValueError:
+            parsed.append((parse_version(fallback), fallback))
+    parsed.sort(key=lambda item: item[0])
+    min_ver = parsed[0][1]
+    drift = len({item[0] for item in parsed}) > 1
+    return (min_ver, drift)
+
+
+def check(current_version: str, *, version_drift: bool = False) -> dict:
     raw = sysio.download(api_url(), timeout=15, max_bytes=MAX_JSON)
     release = json.loads(raw.decode("utf-8"))
     tag = str(release.get("tag_name") or "").strip()
@@ -49,7 +135,9 @@ def check(current_version: str) -> dict:
     latest = tag.lstrip("vV")
     release_url = release.get("html_url")
     notes = str(release.get("body") or "").strip() or None
-    if parse_version(latest) <= parse_version(current_version):
+    cmp_latest = parse_version(latest)
+    cmp_current = parse_version(current_version)
+    if cmp_latest < cmp_current or (cmp_latest == cmp_current and not version_drift):
         return {
             "latest": latest,
             "available": False,
@@ -142,9 +230,27 @@ def _validate_zip(zf: zipfile.ZipFile) -> None:
         raise UpdateError("Archive is missing required A8Power plugin files")
 
 
-def install(download_url: str, plugin_dir: Path, digest: str | None = None) -> None:
+def _prev_name(target_dir: Path) -> str:
+    return ".A8Power.prev" if target_dir.name == "A8Power" else f".{target_dir.name}.prev"
+
+
+def _stage_name(target_dir: Path) -> str:
+    return ".A8Power.update-stage" if target_dir.name == "A8Power" else f".{target_dir.name}.update-stage"
+
+
+def install(
+    download_url: str,
+    plugin_dir: Path,
+    digest: str | None = None,
+    *,
+    targets: list[Path] | None = None,
+) -> None:
     if not allowed_download_url(download_url):
         raise UpdateError(f"Refusing untrusted download URL: {download_url}")
+
+    target_dirs = [p for p in (targets if targets is not None else [plugin_dir]) if p.exists()]
+    if not target_dirs:
+        raise UpdateError("No existing install target to update")
 
     try:
         data = sysio.download(download_url, timeout=60, max_bytes=MAX_ZIP)
@@ -157,46 +263,71 @@ def install(download_url: str, plugin_dir: Path, digest: str | None = None) -> N
         if actual.lower() != expected.lower():
             raise UpdateError("Download failed the SHA-256 check, nothing was installed")
 
+    staged: list[tuple[Path, Path, Path, Path]] = []
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            _validate_zip(zf)
-            stage = plugin_dir.parent / ".A8Power.update-stage"
-            shutil.rmtree(stage, ignore_errors=True)
-            stage.mkdir(parents=True, exist_ok=True)
-            try:
-                zf.extractall(stage)
-            except Exception as exc:
-                shutil.rmtree(stage, ignore_errors=True)
-                raise UpdateError(f"Extraction failed: {exc}") from exc
-    except zipfile.BadZipFile as exc:
-        raise UpdateError(f"Invalid zip archive: {exc}") from exc
-
-    extracted = stage / "A8Power"
-    if not (extracted / "main.py").is_file() or not (extracted / "py_modules").is_dir():
-        shutil.rmtree(stage, ignore_errors=True)
-        raise UpdateError("Extracted archive is incomplete")
-
-    vrr_undo = extracted / "bin" / "vrr-undo.sh"
-    if vrr_undo.is_file():
-        vrr_undo.chmod(0o755)
-
-    prev = plugin_dir.parent / ".A8Power.prev"
-    try:
-        if prev.exists():
-            shutil.rmtree(prev)
-        os.rename(plugin_dir, prev)
         try:
-            os.rename(extracted, plugin_dir)
+            with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                _validate_zip(zf)
+                for target_dir in target_dirs:
+                    stage = target_dir.parent / _stage_name(target_dir)
+                    shutil.rmtree(stage, ignore_errors=True)
+                    stage.mkdir(parents=True, exist_ok=True)
+                    try:
+                        zf.extractall(stage)
+                    except Exception as exc:
+                        raise UpdateError(f"Extraction failed: {exc}") from exc
+                    extracted = stage / "A8Power"
+                    if not (extracted / "main.py").is_file() or not (extracted / "py_modules").is_dir():
+                        raise UpdateError("Extracted archive is incomplete")
+                    bin_dir = extracted / "bin"
+                    if bin_dir.is_dir():
+                        for entry in bin_dir.iterdir():
+                            if entry.is_file():
+                                entry.chmod(0o755)
+                    prev = target_dir.parent / _prev_name(target_dir)
+                    staged.append((target_dir, stage, extracted, prev))
+        except zipfile.BadZipFile as exc:
+            raise UpdateError(f"Invalid zip archive: {exc}") from exc
+
+        swapped: list[tuple[Path, Path]] = []
+        try:
+            for target_dir, _stage, extracted, prev in staged:
+                if prev.exists():
+                    shutil.rmtree(prev)
+                os.rename(target_dir, prev)
+                try:
+                    os.rename(extracted, target_dir)
+                except Exception as exc:
+                    if prev.exists() and not target_dir.exists():
+                        os.rename(prev, target_dir)
+                    raise UpdateError(f"Could not swap plugin directory: {exc}") from exc
+                swapped.append((target_dir, prev))
         except Exception as exc:
-            if prev.exists() and not plugin_dir.exists():
-                os.rename(prev, plugin_dir)
+            for target_dir, prev in reversed(swapped):
+                if target_dir.exists():
+                    shutil.rmtree(target_dir, ignore_errors=True)
+                if prev.exists() and not target_dir.exists():
+                    os.rename(prev, target_dir)
+            if isinstance(exc, UpdateError):
+                raise
             raise UpdateError(f"Could not swap plugin directory: {exc}") from exc
     finally:
-        shutil.rmtree(stage, ignore_errors=True)
+        for _target_dir, stage, _extracted, _prev in staged:
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+def notify_updated_services(targets: list[dict], decky_home: str = "") -> None:
+    """Signal running a8power-desktop to reload after a desktop target swap (never kills self)."""
+    if not any(t.get("kind") == "desktop" for t in targets):
+        return
+    user = session.resolve_desktop_user(decky_home)
+    if user is None:
+        return
+    session._terminate_overlay(user[0])
 
 
 def clean_up_previous(plugin_dir: Path) -> None:
-    for name in (".A8Power.prev", ".A8Power.update-stage"):
+    for name in (".A8Power.prev", ".A8Power.update-stage", _prev_name(plugin_dir), _stage_name(plugin_dir)):
         target = plugin_dir.parent / name
         if target.exists():
             shutil.rmtree(target, ignore_errors=True)
