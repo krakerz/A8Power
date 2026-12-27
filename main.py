@@ -1,12 +1,13 @@
 import asyncio
 import os
 import sys
+from pathlib import Path
 
 import decky
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "py_modules"))
 
-from a8power import ipc  # noqa: E402
+from a8power import ipc, session  # noqa: E402
 from a8power.manager import Controller  # noqa: E402
 from a8power.migrate import migrate_from_clawpower  # noqa: E402
 from a8power.settings import resolve_shared_settings_dir  # noqa: E402
@@ -33,6 +34,7 @@ class Plugin:
         )
 
     async def _main(self):
+        session.ensure_bin_executable(Path(os.path.dirname(os.path.abspath(__file__))))
         migrate_from_clawpower(decky.DECKY_PLUGIN_SETTINGS_DIR, decky.DECKY_PLUGIN_RUNTIME_DIR, decky.logger)
         sock_path = ipc.default_sock_path()
         lock_path = ipc.default_lock_path()

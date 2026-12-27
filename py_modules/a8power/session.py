@@ -372,6 +372,40 @@ def _chown_if_root(path: Path, uid: int, gid: int) -> None:
             pass
 
 
+def ensure_bin_executable(plugin_dir: Path, extra_binary: Path | None = None) -> None:
+    """Restore +x on bin/* helpers when extracted by an older updater (e.g. 1.0.1)."""
+    targets: list[Path] = []
+    bin_dir = plugin_dir / "bin"
+    if bin_dir.is_dir():
+        try:
+            targets.extend(p for p in bin_dir.iterdir() if p.is_file())
+        except OSError:
+            pass
+    if extra_binary is not None and extra_binary.is_file():
+        targets.append(extra_binary)
+    for path in targets:
+        try:
+            mode = path.stat().st_mode & 0o7777
+            if (mode & 0o111) != 0o111:
+                path.chmod(mode | 0o755)
+        except OSError:
+            pass
+
+
+def _detect_wayland_display(runtime: Path) -> str | None:
+    if (runtime / "wayland-0").exists():
+        return "wayland-0"
+    try:
+        candidates = sorted(
+            p.name
+            for p in runtime.iterdir()
+            if p.name.startswith("wayland-") and not p.name.endswith(".lock")
+        )
+    except OSError:
+        return None
+    return candidates[0] if candidates else None
+
+
 def _spawn_overlay(binary: Path, uid: int, gid: int, home: Path) -> None:
     runtime = Path(f"/run/user/{uid}")
     if not runtime.is_dir():
@@ -381,8 +415,9 @@ def _spawn_overlay(binary: Path, uid: int, gid: int, home: Path) -> None:
         "XDG_RUNTIME_DIR": str(runtime),
         "PATH": os.environ.get("PATH", "/usr/local/bin:/usr/bin:/bin"),
     }
-    if (runtime / "wayland-0").exists():
-        env["WAYLAND_DISPLAY"] = "wayland-0"
+    wayland_display = _detect_wayland_display(runtime)
+    if wayland_display:
+        env["WAYLAND_DISPLAY"] = wayland_display
     if (runtime / "bus").exists():
         env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={runtime}/bus"
     if os.environ.get("DISPLAY"):
@@ -450,6 +485,8 @@ def set_overlay_enabled(
     binary = find_overlay_binary(plugin_dir, decky_home, prefer_standalone=True)
     if binary is None or not binary.is_file():
         return "a8power-desktop binary is not installed"
+
+    ensure_bin_executable(plugin_dir, binary)
 
     try:
         config_dir = home / ".config"

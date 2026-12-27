@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [1.1.1] — 2026-12-27
+
+### Fixed
+- Restored execute permissions on `bin/` helpers (`a8power-desktop`, `a8powerd`, installer scripts) automatically on plugin startup and when enabling the Desktop Mode overlay, fixing `Permission denied` errors after updating from `1.0.1`.
+- Detected non-`wayland-0` sockets (such as `wayland-1` on KDE Plasma 6) when launching the Desktop Mode overlay from the plugin.
+
 ## [1.1.0] — 2026-12-27
 
 ### Added

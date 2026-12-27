@@ -199,3 +199,25 @@ def test_input_profile_switch_and_steam_restore(dev, monkeypatch, tmp_path):
     refused_gm = ctrl.set_controller_profile("mouse")
     assert refused_gm["ok"] is False
     assert "Steam" in refused_gm["error"]
+
+
+def test_ensure_bin_executable_and_wayland_display_detection(tmp_path):
+    from a8power import session
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    overlay = bin_dir / "a8power-desktop"
+    overlay.write_text("#!/bin/sh\n", encoding="utf-8")
+    overlay.chmod(0o644)
+
+    session.ensure_bin_executable(tmp_path)
+    assert (overlay.stat().st_mode & 0o777) == 0o755
+
+    rt = tmp_path / "runtime"
+    rt.mkdir()
+    (rt / "wayland-1.lock").write_text("", encoding="utf-8")
+    assert session._detect_wayland_display(rt) is None
+    (rt / "wayland-1").write_text("", encoding="utf-8")
+    assert session._detect_wayland_display(rt) == "wayland-1"
+    (rt / "wayland-0").write_text("", encoding="utf-8")
+    assert session._detect_wayland_display(rt) == "wayland-0"
