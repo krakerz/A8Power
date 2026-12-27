@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [1.1.0] — 2026-12-27
+
+### Added
+- Native Desktop Mode right-edge overlay drawer and system tray for CachyOS, Bazzite, and SteamOS, toggled with the Quick Settings button and navigated by controller, touchscreen, keyboard, or mouse.
+- Independent Desktop Mode power presets with optional process rules that switch presets automatically when matching apps or games run and restore your active preset on exit.
+- Independent Desktop Mode controller profiles with full MSI Claw A8 stick, D-Pad, trigger, face, and M1/M2 back-button remapping plus per-app auto-switching whenever Steam is closed.
+- Standalone Desktop Mode installer and uninstaller scripts alongside a toggle in the Advanced tab to enable or disable the Desktop Mode overlay from Game Mode.
+
+### Changed
+- In-app updates now detect whether Desktop Mode, Decky Loader, or both are installed and update all active targets together without creating unused folders.
+
+### Fixed
+- Toggling the VRR range fix off and back on during the same boot session now succeeds instead of failing to locate the active boot entry.
+
 ## [1.0.1] — 2026-12-14
 
 ### Fixed

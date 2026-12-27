@@ -1,9 +1,12 @@
 import json
 import os
+import shutil
 import tempfile
 from pathlib import Path
 
+from .input_profiles import default_store as default_controller_store
 from .rgb import DEFAULT_POINTS
+
 
 def new_profile() -> dict:
     return {
@@ -20,8 +23,53 @@ def new_profile() -> dict:
     }
 
 
+def new_desktop_preset(name: str = "Desktop", hue: int = 0, process_names: list[str] | None = None) -> dict:
+    return {
+        **new_profile(),
+        "name": name,
+        "hue": int(hue) % 8,
+        "process_names": list(process_names or []),
+    }
+
+
+def resolve_shared_settings_dir(fallback_dir: str) -> str:
+    """Use shared /var/lib/a8power state dir when writable, migrating fallback a8power.json once."""
+    state_dir = Path(os.environ.get("A8POWER_STATE_DIR") or "/var/lib/a8power")
+    try:
+        state_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            os.chmod(state_dir, 0o755)
+        except OSError:
+            pass
+        if not os.access(state_dir, os.W_OK):
+            return fallback_dir
+    except OSError:
+        return fallback_dir
+
+    dest = state_dir / "a8power.json"
+    src = Path(fallback_dir) / "a8power.json"
+    if not dest.exists() and src.is_file() and src.resolve() != dest.resolve():
+        fd, tmp = tempfile.mkstemp(dir=state_dir, prefix=".a8power-migrate-")
+        try:
+            os.close(fd)
+            shutil.copy2(src, tmp)
+            os.replace(tmp, dest)
+        except OSError:
+            Path(tmp).unlink(missing_ok=True)
+    return str(state_dir)
+
+
 DEFAULTS = {
     "profiles": {"default": new_profile()},  # "<appid>" entries also carry a "name"
+    "desktop_profiles": {
+        "active": "default",
+        "presets": {
+            "default": new_desktop_preset("Desktop", hue=0),
+            "quiet": {**new_desktop_preset("Quiet", hue=3), "mode": "eco"},
+            "gaming": {**new_desktop_preset("Gaming", hue=5), "mode": "performance"},
+        },
+    },
+    "desktop_controller_profiles": default_controller_store(),
     "per_game_profiles": False,
     "ac_profiles": False,  # profiles may then carry an "ac" sub-profile used while plugged in
     "experimental_controls": False,
@@ -66,6 +114,21 @@ class Settings:
             for key in DEFAULTS:
                 if key in saved:
                     self.data[key] = saved[key]
+        self._ensure_desktop_profiles()
+
+    def _ensure_desktop_profiles(self) -> None:
+        dp = self.data.get("desktop_profiles")
+        if not isinstance(dp, dict):
+            dp = json.loads(json.dumps(DEFAULTS["desktop_profiles"]))
+            self.data["desktop_profiles"] = dp
+        presets = dp.get("presets")
+        if not isinstance(presets, dict):
+            presets = json.loads(json.dumps(DEFAULTS["desktop_profiles"]["presets"]))
+            dp["presets"] = presets
+        if "default" not in presets or not isinstance(presets["default"], dict):
+            presets["default"] = new_desktop_preset("Desktop", hue=0)
+        if not isinstance(dp.get("active"), str) or dp["active"] not in presets:
+            dp["active"] = "default"
 
     def get(self, key: str):
         return self.data[key]

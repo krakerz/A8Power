@@ -13,6 +13,11 @@ TARGET_IFACE = "org.shadowblip.Input.Target"
 _BIN_DIRS = ("/usr/bin", "/usr/local/bin", "/bin", "/usr/sbin", "/sbin")
 
 TARGETS = ("xbox-elite", "ds5-edge", "deck")
+DEFAULT_PROFILE_PATH = "/usr/share/inputplumber/profiles/default.yaml"
+PROFILES = (
+    ("gamepad", "Gamepad", DEFAULT_PROFILE_PATH),
+    ("mouse", "Mouse & Keyboard", "/usr/share/inputplumber/profiles/mouse_keyboard_wasd.yaml"),
+)
 _NON_GAMEPAD = ("keyboard", "mouse", "touchpad", "touchscreen", "dbus", "null", "debug")
 
 _UNAVAILABLE = {"available": False, "current": None, "targets": []}
@@ -89,3 +94,58 @@ def set_target(target: str) -> str | None:
         ]
     )
     return None if rc == 0 else f"Could not set controller target: {err.strip() or rc}"
+
+
+def read_profile_state(steam_running: bool = False) -> dict:
+    if not _has_binary("inputplumber"):
+        return {
+            "available": False,
+            "current": None,
+            "profiles": [],
+            "steam_running": steam_running,
+        }
+    cur_path = _parse_str(_get_prop(COMPOSITE_PATH, COMPOSITE_IFACE, "ProfilePath"))
+    avail_keys = [key for key, _label, path in PROFILES if sysio.exists(path)]
+    current = next((key for key, _label, path in PROFILES if path == cur_path), None)
+    available = bool(avail_keys) and cur_path is not None
+    return {
+        "available": available,
+        "current": current,
+        "profiles": avail_keys,
+        "steam_running": steam_running,
+    }
+
+
+def load_profile_path(path: str) -> str | None:
+    """None on success, otherwise an error message."""
+    if not _has_binary("inputplumber"):
+        return "InputPlumber is not reachable"
+    if not sysio.exists(path):
+        return f"Controller profile not found: {path}"
+    rc, _, err = sysio.run(
+        [
+            "busctl",
+            "--system",
+            "call",
+            BUS,
+            COMPOSITE_PATH,
+            COMPOSITE_IFACE,
+            "LoadProfilePath",
+            "s",
+            path,
+        ]
+    )
+    return None if rc == 0 else f"Could not set controller profile: {err.strip() or rc}"
+
+
+def load_default_profile() -> str | None:
+    return load_profile_path(DEFAULT_PROFILE_PATH)
+
+
+def set_profile(profile: str) -> str | None:
+    """None on success, otherwise an error message."""
+    entry = next(((key, path) for key, _label, path in PROFILES if key == profile), None)
+    if entry is None:
+        return f"Unknown controller profile {profile}"
+    _, path = entry
+    return load_profile_path(path)

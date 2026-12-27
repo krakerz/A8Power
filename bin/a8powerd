@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""Standalone root daemon hosting A8Power's hardware controller over a UNIX socket."""
+
+from __future__ import annotations
+
+import logging
+import os
+import signal
+import sys
+import threading
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "py_modules"))
+
+from a8power import ipc, session  # noqa: E402
+from a8power.manager import Controller  # noqa: E402
+from a8power.settings import resolve_shared_settings_dir  # noqa: E402
+
+POLL_SECONDS = 5
+LIGHT_SECONDS = 2
+
+
+def _detect_decky_home() -> str:
+    user = session.resolve_desktop_user("")
+    if user is not None:
+        candidate = user[2] / "homebrew"
+        if candidate.is_dir():
+            return str(candidate)
+    return ""
+
+
+def main() -> int:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+    log = logging.getLogger("a8powerd")
+    sock_path = ipc.default_sock_path()
+    lock_path = ipc.default_lock_path()
+
+    lock_fh = ipc.acquire_lock(lock_path)
+    if lock_fh is None:
+        try:
+            resp = ipc.ipc_call(sock_path, "get_version", timeout=3.0)
+            if resp.get("ok"):
+                log.info("Another A8Power owner is already serving %s (v%s); exiting.", sock_path, resp.get("version"))
+                return 0
+        except ipc.IpcError:
+            pass
+        log.error("Lock %s is held by another process but %s is unreachable.", lock_path, sock_path)
+        return 1
+
+    stop = threading.Event()
+
+    def _on_signal(signum, _frame) -> None:
+        log.info("Received signal %s, shutting down.", signum)
+        stop.set()
+
+    signal.signal(signal.SIGINT, _on_signal)
+    signal.signal(signal.SIGTERM, _on_signal)
+
+    settings_dir = resolve_shared_settings_dir(os.environ.get("A8POWER_STATE_DIR") or "/var/lib/a8power")
+    runtime_dir = os.environ.get("A8POWER_RUNTIME_DIR") or "/var/lib/a8power/runtime"
+    decky_home = os.environ.get("DECKY_HOME") or _detect_decky_home()
+
+    controller = Controller(
+        settings_dir,
+        runtime_dir,
+        decky_home,
+        log,
+        plugin_dir=ROOT,
+    )
+    server = ipc.IpcServer(controller, sock_path, log)
+    try:
+        controller.startup()
+        server.start()
+        log.info("a8powerd listening on %s", sock_path)
+        if controller.s.get("check_updates"):
+            threading.Thread(target=controller.check_update, args=(True,), daemon=True).start()
+
+        elapsed = 0
+        while not stop.wait(LIGHT_SECONDS):
+            elapsed += LIGHT_SECONDS
+            if elapsed >= POLL_SECONDS:
+                elapsed = 0
+                controller.tick()
+            else:
+                controller.tick_lights()
+    finally:
+        server.stop()
+        controller.shutdown()
+        ipc.release_lock(lock_fh)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

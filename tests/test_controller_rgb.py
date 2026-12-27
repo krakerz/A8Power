@@ -159,6 +159,17 @@ def test_tick_reapplies_after_driver_reset_and_is_quiet_when_matching(pad, ctl, 
     assert pad.get(f"{HID}/rumble_intensity_left") == "30"
 
 
+def test_disabled_button_not_set_readback_does_not_rewrite(pad, ctl, writes):
+    ctl.set_button("m1", "DISABLED")
+    assert pad.get(f"{HID}/button_m1") == "DISABLED"
+    # Simulate hid-msi reporting "(not set)" after writing "DISABLED"
+    pad.put(f"{HID}/button_m1", "(not set)")
+    writes.clear()
+    ctl.tick()
+    assert names(writes, HID) == []
+    assert pad.get(f"{HID}/button_m1") == "(not set)"
+
+
 def test_startup_applies_saved_controller_settings(pad, tmp_path):
     first = Controller(str(tmp_path / "settings"), str(tmp_path / "runtime"), DECKY)
     first.set_rumble(20, 20)

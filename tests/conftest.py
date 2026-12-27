@@ -72,4 +72,5 @@ def dev(tmp_path, monkeypatch):
     monkeypatch.setattr(sysio, "download", lambda url, timeout=60, max_bytes=None: d.downloads)
     monkeypatch.setattr(sysio, "clocks", lambda: (100.0, 100.0))
     monkeypatch.setattr(ppd, "_working", None)
+    monkeypatch.setenv("A8POWER_SESSION_MODE", "game")
     return d

@@ -2,7 +2,7 @@
 
 # A8Power
 
-**Decky Loader plugin for power, battery, controller, and display controls on the AMD MSI Claw A8.**
+**Decky Loader plugin and Desktop Mode overlay for power, battery, controller, and display controls on the AMD MSI Claw A8.**
 
 [![Latest Release](https://img.shields.io/github/v/release/krakerz/A8Power?style=for-the-badge&logo=github&label=Release&color=7EC8E3)](https://github.com/krakerz/A8Power/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/krakerz/A8Power/total?style=for-the-badge&label=Downloads&color=4A5A6A)](https://github.com/krakerz/A8Power/releases)
@@ -13,6 +13,8 @@
 
 </div>
 
+### Steam Game Mode (Decky Loader)
+
 <table>
   <tr>
     <th width="20%">Power</th>
@@ -22,25 +24,52 @@
     <th width="20%">Advanced</th>
   </tr>
   <tr>
-    <td valign="top"><img src="docs/tab-power.png" alt="Power tab" width="170"></td>
-    <td valign="top"><img src="docs/tab-battery.png" alt="Battery tab" width="170"></td>
-    <td valign="top"><img src="docs/tab-controller.png" alt="Controller tab" width="170"></td>
-    <td valign="top"><img src="docs/tab-info.png" alt="Information tab" width="170"></td>
-    <td valign="top"><img src="docs/tab-advanced.png" alt="Advanced tab" width="170"></td>
+    <td valign="top"><img src="docs/tab-power.png" alt="Game Mode Power tab" width="170"></td>
+    <td valign="top"><img src="docs/tab-battery.png" alt="Game Mode Battery tab" width="170"></td>
+    <td valign="top"><img src="docs/tab-controller.png" alt="Game Mode Controller tab" width="170"></td>
+    <td valign="top"><img src="docs/tab-info.png" alt="Game Mode Information tab" width="170"></td>
+    <td valign="top"><img src="docs/tab-advanced.png" alt="Game Mode Advanced tab" width="170"></td>
+  </tr>
+</table>
+
+### Desktop Mode Overlay
+
+<table>
+  <tr>
+    <th width="20%">Power</th>
+    <th width="20%">Presets</th>
+    <th width="20%">Battery</th>
+    <th width="20%">Controller</th>
+    <th width="20%">System</th>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/desktop-power.png" alt="Desktop Mode Power tab" width="170"></td>
+    <td valign="top"><img src="docs/desktop-presets.png" alt="Desktop Mode Presets tab" width="170"></td>
+    <td valign="top"><img src="docs/desktop-battery.png" alt="Desktop Mode Battery tab" width="170"></td>
+    <td valign="top"><img src="docs/desktop-controller.png" alt="Desktop Mode Controller tab" width="170"></td>
+    <td valign="top"><img src="docs/desktop-system.png" alt="Desktop Mode System tab" width="170"></td>
   </tr>
 </table>
 
 ## Description
 
-On the AMD MSI Claw A8, A8Power sets TDP through the MSI firmware power limits (they apply while the `performance` power profile is active), switches the `power-profiles-daemon` profile, and manages the battery charge limit, controller options, fan presets, and display settings from Steam's Quick Access Menu. An upstream `ryzenadj` binary can optionally be downloaded as an alternative TDP backend.
+On the AMD MSI Claw A8, A8Power sets TDP through the MSI firmware power limits (they apply while the `performance` power profile is active), switches the `power-profiles-daemon` profile, and manages the battery charge limit, controller options, fan presets, and display settings. Use it in Steam Game Mode through Decky Loader's Quick Access Menu, or in Desktop Mode via a native right-edge Wayland/X11 overlay drawer and system tray toggled with the Quick Settings (QAM) button. Both modes share the same hardware backend while keeping independent Game Mode and Desktop Mode profile namespaces. An upstream `ryzenadj` binary can optionally be downloaded as an alternative TDP backend.
 
 > [!NOTE]
-> Stable release (1.0.0), written for the MSI Claw A8 and not yet tested on other devices.
+> Stable release (1.1.0), written for the MSI Claw A8 and not yet tested on other devices.
 
 > [!IMPORTANT]
 > TDP, CPU, and GPU controls stay locked while another TDP tool (SimpleDeckyTDP, PowerTools, ClawDeck, hhd, PowerStation) is active, so two tools never fight over the same limits.
 
 ## Features
+
+### Desktop Mode Overlay, Presets & Input Profiles
+
+- Full-height, right-edge `420 px` slide-in overlay drawer and system tray for CachyOS, Bazzite, and SteamOS (`wlr-layer-shell` on Wayland with X11 fallback; single self-contained binary with zero Qt/GTK runtime dependencies so OS and KDE updates cannot break it)
+- Physical **Quick Settings (QAM)** button short-press toggles the overlay over desktop apps or fullscreen games; hold-to-repeat D-pad/Left Stick, `LB`/`RB`, `A`, touch scrolling, and a built-in on-screen keyboard navigate the drawer (`B` closes popups/editors) while temporarily intercepting controller input from background apps
+- Independent **Desktop Power Presets** (`Desktop`, `Quiet`, `Gaming`, plus custom presets) with automatic `/proc` process rules — pick from currently running foreground desktop apps or type `.exe`/process names — that switch presets when a matching app launches and revert when it exits
+- Independent **Desktop Input Profiles** (`Gamepad`, `Desktop Mouse`, plus custom cloned profiles) active when Steam is closed so Steam Input is never disturbed: full MSI Claw A8 remapping across sticks, D-pad, triggers, shoulders, face buttons, stick clicks, and M1/M2 back buttons, including compound key combos (e.g. `Ctrl+Shift+1`), a continuous mouse sensitivity slider (`200–2400 px/s`), native Desktop Mode **Open OSK** (KWin VirtualKeyboard) and **Screenshot** (`spectacle`) actions, and per-app auto-switching
+- Smart multi-target updates: updates only Desktop when installed standalone, only Decky when used as a Decky plugin, or both together when both are installed (including when Decky is installed after a standalone Desktop setup)
 
 ### Power & Performance
 
@@ -78,21 +107,23 @@ On the AMD MSI Claw A8, A8Power sets TDP through the MSI firmware power limits (
 
 ### Runtime
 
-- Decky Loader
+- Decky Loader (required only for the Game Mode QAM plugin; Desktop Mode can run standalone via `a8powerd.service` or share Decky's root daemon)
 - `power-profiles-daemon` (for the power profile; `busctl` from systemd talks to it)
 - Python 3 (stdlib only, as shipped with Decky)
 - Optional: `scx_loader` (`org.scx.Loader` on the system bus) for the `sched_ext` CPU scheduler picker
-- Optional: InputPlumber (`org.shadowblip.InputPlumber` on the system bus) for controller emulation / gyro switching
+- Optional: InputPlumber (`org.shadowblip.InputPlumber` on the system bus) for controller emulation / gyro switching, the Desktop Mode QAM button shortcut, gamepad overlay navigation/interception, and Desktop Input Profiles (remapping, combos, mouse mode, and per-app controller auto-switching). Without InputPlumber, all power/battery/display/RGB/preset features still work and the Desktop overlay can be toggled from the system tray or `a8power-desktop --toggle` using touch, mouse, or keyboard
 - Optional: network access for checking/installing A8Power updates from GitHub releases and downloading `ryzenadj` ([FlyGoat/RyzenAdj](https://github.com/FlyGoat/RyzenAdj), LGPL-3.0)
 
 ### Build
 
 - Node.js and pnpm
 - Python 3 and pytest, for the backend tests
+- Rust (stable toolchain, cargo) for the Desktop Mode overlay binary
 
 ## Installation
 
-Download `A8Power-<version>.zip` from the [latest GitHub release](https://github.com/krakerz/A8Power/releases/latest), extract the `A8Power` folder into the Decky plugins directory (`~/homebrew/plugins/`), then restart Decky. Once installed (0.5.0+), you can update directly from **Advanced → Updates**.
+- **Decky Loader (Game Mode + optional Desktop Mode overlay):** Download `A8Power-<version>.zip` from the [latest GitHub release](https://github.com/krakerz/A8Power/releases/latest), extract the `A8Power` folder into `~/homebrew/plugins/`, and restart Decky. To enable the Desktop Mode overlay and tray, toggle **Desktop overlay** in **Advanced → Desktop Mode** (or run `~/homebrew/plugins/A8Power/bin/install-desktop.sh`). Once installed (0.5.0+), you can update directly from **Advanced → Updates**.
+- **Standalone Desktop Mode (no Decky required — CachyOS, Bazzite, SteamOS):** Extract `A8Power-<version>.zip` and run `./A8Power/bin/install-desktop.sh`. This installs to `~/.local/share/a8power`, enables `/etc/systemd/system/a8powerd.service`, and adds the desktop autostart entry without writing to `/usr` (run `./A8Power/bin/uninstall-desktop.sh` to remove it). If you install Decky + A8Power later, settings are shared automatically and updates keep both installations in sync.
 
 ## Building from source
 
@@ -110,11 +141,14 @@ Create the Decky release zip (`out/A8Power-<version>.zip`):
 ./scripts/package.sh
 ```
 
-Run the type check and backend tests:
+Run the type check, backend tests, and Rust checks:
 
 ```bash
 pnpm exec tsc --noEmit
 pytest
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
 ```
 
 <details>
@@ -122,12 +156,17 @@ pytest
 
 ```
 A8Power/
+  bin/a8power-desktop
+  bin/a8powerd
+  bin/install-desktop.sh
+  bin/uninstall-desktop.sh
   bin/vrr-undo.sh
   dist/index.js
   main.py
   py_modules/
   plugin.json
   package.json
+  CHANGELOG.md
   LICENSE
   LICENSES/
   README.md
@@ -147,6 +186,11 @@ Open the Quick Access Menu, select **A8Power**, and choose a power mode:
 **Battery & Controller**
 - In **Battery**, pick an 80–100 % charge limit or trigger a one-time full charge to 100 %.
 - In **Controller**, adjust rumble strength, remap M1/M2 back buttons, switch InputPlumber controller emulation, and configure joystick RGB lighting.
+
+**Desktop Mode**
+- Short-press the **Quick Settings (QAM)** button or click the system tray icon to slide open or close the right-edge overlay (you can also run `a8power-desktop --toggle` from a shortcut or terminal).
+- Open the **Presets** tab to switch between `Desktop`, `Quiet`, and `Gaming`, create custom presets, and add auto-switch rules via **Pick Running App** or manual entry with the built-in OSK.
+- Open the **Controller** tab (when Steam is closed) to switch between `Gamepad`, `Desktop Mouse`, or custom Desktop Input Profiles, remap any button/stick or compound key combo, tune mouse sensitivity, and assign per-app auto-switch rules.
 
 **Advanced**
 - Enable the **Experimental / risky controls** toggle to unlock 40 W TDP, 30–120 Hz VRR, and CPU core parking.
@@ -174,7 +218,7 @@ Where you pick the entry yourself (GRUB without a stored choice, Limine, rEFInd)
 
 **Why is there no custom fan curve?** The fan controller caps the fan speed by CPU temperature: about 5,200 rpm below ~63 °C, about 7,200 rpm up to ~80 °C, and about 8,000 rpm above. A curve can only choose a speed below that cap, so "100 % at 40 °C" still runs at ~5,200 rpm on a cool device. The presets (Quiet, Cool) work within the cap; a custom curve may come back if a firmware update lifts it.
 
-**Can M1 and M2 be mapped to key combos (like `Ctrl+Shift+1`)?** Not through A8Power's back-button remap — the `hid-msi` driver only accepts a single key or gamepad button per paddle. Keep M1 and M2 on their factory keys (`KEY_RIGHTBRACE` / `KEY_LEFTBRACE`) so InputPlumber exposes them as L4 and R4, then bind the combo in Steam Input (**Controller Settings → Edit Layout → Buttons → L4/R4**, using **Add sub command** for the extra keys).
+**Can M1 and M2 be mapped to key combos (like `Ctrl+Shift+1`)?** In **Desktop Mode** (with Steam closed), yes — A8Power's **Desktop Input Profiles** support full compound key combos directly on any button, including M1 and M2. In **Steam Game Mode**, the `hid-msi` driver only accepts a single key or gamepad button per paddle, so keep M1 and M2 on their factory keys (`KEY_RIGHTBRACE` / `KEY_LEFTBRACE`) to let InputPlumber expose them as L4 and R4, then bind the combo in Steam Input (**Controller Settings → Edit Layout → Buttons → L4/R4**, using **Add sub command** for the extra keys).
 
 **Why does the Claw vibrate on Steam / QAM presses in Steam Deck emulation mode?** Steam sends a hardcoded Steam Deck button-click haptic pulse even when **Steam Haptics** is turned off, and InputPlumber forwards that pulse to the Claw's rumble motors. Use **DualSense Edge (gyro)** instead if you want gyro without the Steam/QAM vibration.
 

@@ -18,6 +18,7 @@ import {
   removeRyzenadj,
   restartDecky,
   setAbm,
+  setDesktopOverlay,
   setScx,
   setSetting,
   setVrrBoot,
@@ -223,14 +224,30 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
     ...scx.schedulers.map((s) => ({ data: s, label: s.replace(/^scx_/, "") })),
   ];
 
+  const desktopOverlay = state.desktop_overlay;
+  const desktopStatusText = desktopOverlay?.running
+    ? "running"
+    : desktopOverlay?.binary_present
+      ? desktopOverlay.autostart
+        ? "enabled for Desktop Mode"
+        : "off"
+      : "desktop binary not installed";
+
   const upd = state.update;
-  const updateDesc = upd.installed_version
-    ? `Updated to v${upd.installed_version} — restart Decky to apply`
-    : upd.error
-      ? `v${upd.current} · ${upd.error}`
-      : upd.available && upd.latest
-        ? `v${upd.current} · v${upd.latest} available`
-        : `v${upd.current} · Up to date`;
+  const targetSuffix =
+    upd.targets && upd.targets.length > 1
+      ? " · Decky + Desktop"
+      : "";
+  const driftSuffix = upd.version_drift ? " · target version sync available" : "";
+  const updateDesc = (
+    upd.installed_version
+      ? `Updated to v${upd.installed_version} — restart Decky to apply`
+      : upd.error
+        ? `v${upd.current} · ${upd.error}`
+        : upd.available && upd.latest
+          ? `v${upd.current} · v${upd.latest} available`
+          : `v${upd.current} · Up to date`
+  ) + targetSuffix + driftSuffix;
 
   return (
     <>
@@ -389,6 +406,24 @@ export function AdvancedSection({ state, run }: { state: ClawState; run: Run }) 
             </ButtonItem>
           </PanelSectionRow>
         )}
+      </PanelSection>
+
+      <PanelSection title="Desktop Mode">
+        <PanelSectionRow>
+          <ToggleField
+            label="Desktop overlay"
+            description="Right-edge overlay and system tray in Desktop Mode (independent desktop presets)"
+            checked={Boolean(desktopOverlay?.autostart)}
+            disabled={!desktopOverlay?.binary_present}
+            onChange={(v) => run(() => setDesktopOverlay(v))}
+          />
+        </PanelSectionRow>
+        <PanelSectionRow>
+          <Field
+            label="Shortcut"
+            description={`${desktopOverlay?.qam_shortcut ?? "Quick Settings (QAM)"} · ${desktopStatusText}`}
+          />
+        </PanelSectionRow>
       </PanelSection>
 
       <PanelSection title="Updates">

@@ -6,28 +6,50 @@ import decky
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "py_modules"))
 
+from a8power import ipc  # noqa: E402
 from a8power.manager import Controller  # noqa: E402
 from a8power.migrate import migrate_from_clawpower  # noqa: E402
+from a8power.settings import resolve_shared_settings_dir  # noqa: E402
 
 POLL_SECONDS = 5
 LIGHT_SECONDS = 2  # battery/power light modes need a faster refresh than the main tick
 
 
 class Plugin:
-    controller: Controller
+    controller: Controller | ipc.IpcControllerProxy
     _task: asyncio.Task | None = None
+    _ipc_server: ipc.IpcServer | None = None
+    _lock_fh = None
 
-    async def _main(self):
-        migrate_from_clawpower(decky.DECKY_PLUGIN_SETTINGS_DIR, decky.DECKY_PLUGIN_RUNTIME_DIR, decky.logger)
-        self.controller = Controller(
-            decky.DECKY_PLUGIN_SETTINGS_DIR,
+    def _make_controller(self) -> Controller:
+        settings_dir = resolve_shared_settings_dir(decky.DECKY_PLUGIN_SETTINGS_DIR)
+        return Controller(
+            settings_dir,
             decky.DECKY_PLUGIN_RUNTIME_DIR,
             decky.DECKY_HOME,
             decky.logger,
             plugin_dir=os.path.dirname(os.path.abspath(__file__)),
             version=decky.DECKY_PLUGIN_VERSION,
         )
-        await asyncio.to_thread(self.controller.startup)
+
+    async def _main(self):
+        migrate_from_clawpower(decky.DECKY_PLUGIN_SETTINGS_DIR, decky.DECKY_PLUGIN_RUNTIME_DIR, decky.logger)
+        sock_path = ipc.default_sock_path()
+        lock_path = ipc.default_lock_path()
+        self._lock_fh = ipc.acquire_lock(lock_path)
+        if self._lock_fh is not None:
+            self.controller = self._make_controller()
+            await asyncio.to_thread(self.controller.startup)
+            self._ipc_server = ipc.IpcServer(self.controller, sock_path, decky.logger)
+            self._ipc_server.start()
+        else:
+            self.controller = ipc.IpcControllerProxy(
+                sock_path,
+                fallback_factory=self._make_controller,
+                lock_path=lock_path,
+                log=decky.logger,
+            )
+            decky.logger.info("Connected to existing A8Power daemon at %s", sock_path)
         self._task = asyncio.create_task(self._poll())
         if self.controller.s.get("check_updates"):
             asyncio.create_task(asyncio.to_thread(self.controller.check_update, True))
@@ -47,8 +69,13 @@ class Plugin:
     async def _unload(self):
         if self._task:
             self._task.cancel()
+        if self._ipc_server is not None:
+            self._ipc_server.stop()
+            self._ipc_server = None
         if hasattr(self, "controller"):
             await asyncio.to_thread(self.controller.shutdown)
+        ipc.release_lock(self._lock_fh)
+        self._lock_fh = None
         decky.logger.info("A8Power unloaded")
 
     async def _uninstall(self):
@@ -149,3 +176,21 @@ class Plugin:
 
     async def restart_decky(self):
         return await asyncio.to_thread(self.controller.restart_decky)
+
+    async def select_desktop_preset(self, key: str):
+        return await asyncio.to_thread(self.controller.select_desktop_preset, key)
+
+    async def save_desktop_preset(
+        self,
+        key: str | None,
+        name: str,
+        hue: int = 0,
+        process_names: list[str] | None = None,
+    ):
+        return await asyncio.to_thread(self.controller.save_desktop_preset, key, name, hue, process_names)
+
+    async def delete_desktop_preset(self, key: str):
+        return await asyncio.to_thread(self.controller.delete_desktop_preset, key)
+
+    async def set_desktop_overlay(self, enabled: bool):
+        return await asyncio.to_thread(self.controller.set_desktop_overlay, enabled)
